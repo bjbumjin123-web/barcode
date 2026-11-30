@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>재고실사 현황 모니터</title>
+<style>
+html{-webkit-text-size-adjust:100%;}
+*{box-sizing:border-box;}
+body{font-family:-apple-system,"Malgun Gothic",Arial,sans-serif;background:#0d0f12;color:#eee;margin:0;height:100vh;display:flex;flex-direction:column;overflow:hidden;}
+header{display:flex;align-items:center;justify-content:space-between;padding:14px 28px;background:#151a20;border-bottom:1px solid #2a323c;}
+header h1{margin:0;font-size:clamp(20px,2.4vw,40px);}
+header .meta{text-align:right;font-size:clamp(12px,1.3vw,22px);color:#9aa7b4;line-height:1.5;}
+.warn{color:#ffb84d;font-weight:bold;} .bad{color:#ff8a8a;} .ok{color:#00e676;}
+main{flex:1;display:grid;grid-template-columns:minmax(260px,32%) 1fr;gap:20px;padding:20px 28px;min-height:0;}
+.rank{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:hidden;}
+.rank-item{background:#151a20;border:2px solid #232b34;border-radius:12px;padding:10px 14px;}
+.rank-item.cur{border-color:#4fc3ff;background:#18222c;}
+.rank-top{display:flex;justify-content:space-between;font-size:clamp(14px,1.7vw,28px);font-weight:bold;}
+.rank-top span:last-child{color:#4fc3ff;}
+.bar{height:12px;background:#262e37;border-radius:6px;margin-top:8px;overflow:hidden;}
+.bar i{display:block;height:100%;background:#4fc3ff;border-radius:6px;transition:width .6s;}
+.rank-item.full .bar i{background:#00e676;} .rank-item.full .rank-top span:last-child{color:#00e676;}
+.rank-sub{font-size:clamp(11px,1.1vw,18px);color:#8a97a5;margin-top:4px;}
+.detail{display:flex;flex-direction:column;gap:16px;min-height:0;}
+.hero{background:#151a20;border:2px solid #232b34;border-radius:16px;padding:18px 26px;}
+.hero.full{background:#0f2a1a;border-color:#00e676;}
+.hero-top{display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap;}
+.dept{font-size:clamp(28px,4.4vw,76px);font-weight:800;}
+.pct{font-size:clamp(34px,6vw,104px);font-weight:800;color:#4fc3ff;line-height:1;}
+.hero.full .pct{color:#00e676;}
+.hero .bar{height:clamp(16px,2.2vw,34px);border-radius:18px;margin-top:12px;}
+.hero .bar i{border-radius:18px;}
+.hero.full .bar i{background:#00e676;}
+.counts{display:flex;gap:clamp(12px,2.4vw,40px);flex-wrap:wrap;margin-top:12px;font-size:clamp(14px,1.9vw,32px);}
+.counts b{font-size:1.25em;}
+.c-short{color:#ff8a8a;} .c-over{color:#ffb84d;} .c-part{color:#c792ea;}
+.lower{flex:1;display:grid;grid-template-columns:1.6fr 1fr;gap:16px;min-height:0;}
+.panel{background:#151a20;border:2px solid #232b34;border-radius:16px;padding:14px 18px;display:flex;flex-direction:column;min-height:0;}
+.panel h2{margin:0 0 8px;font-size:clamp(15px,1.8vw,30px);color:#aab6c3;}
+.list{flex:1;overflow:hidden;min-height:0;}
+.row{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid #232b34;font-size:clamp(13px,1.6vw,27px);}
+.row .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.row .r{color:#8a97a5;white-space:nowrap;}
+.row small{color:#8a97a5;font-size:.72em;margin-left:8px;}
+.empty{color:#8a97a5;font-size:clamp(14px,1.8vw,30px);padding:20px 0;}
+.allclear{color:#00e676;font-size:clamp(20px,3vw,52px);font-weight:800;padding:20px 0;}
+@media (max-width:900px){main{grid-template-columns:1fr;overflow:auto;} .lower{grid-template-columns:1fr;} body{height:auto;overflow:auto;}}
+</style>
+</head>
+<body>
+<header>
+  <h1>📋 재고실사 현황</h1>
+  <div class="meta"><div id="roundInfo">불러오는 중...</div><div id="stockInfo"></div><div id="liveInfo"></div></div>
+</header>
+<main>
+  <div class="rank" id="rank"></div>
+  <div class="detail" id="detail"><div class="empty">불러오는 중...</div></div>
+</main>
+
+<script type="module">
+import { sb, fetchAll, esc, roundDateKST, relDayText, loadStockForRound, stockInfoText, kstNow } from "./common.js?v=8";
+
+// ===== 설정 (주소로 바꿀 수 있음) =====
+// monitor.html                 : 전체 부서를 돌려가며 표시
+// monitor.html?dept=주조        : 해당 부서 하나만 고정 표시
+// monitor.html?sec=20          : 부서 전환 간격(초, 기본 15)
+const params = new URLSearchParams(location.search);
+const FIXED_DEPT = params.get("dept") || "";
+const ROTATE_SEC = Math.max(5, Number(params.get("sec")) || 15);
+const STOCK_REFRESH_MIN = 10;      // 재고(대상 LOT)는 10분마다 다시 읽음 (무거운 조회)
+const LOG_POLL_SEC = 60;           // 실시간 신호를 놓쳤을 때를 대비한 스캔 기록 조회 간격
+const STOCK_STALE_HOURS = 13;
+const DEPARTMENTS = ["1F(가공생산)", "2F(검사/포장)", "미분류", "영업", "외주", "자재", "주조", "청우"];
+const SPLIT_DEPTS = ["1F(가공생산)", "청우"];   // 분할 작업 부서 (diff.html 과 같은 기준)
+
+const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
+
+let date = roundDateKST();
+let stockInfo = null, masterRows = [], logs = [];
+let stats = [];            // 부서별 집계
+let curIdx = 0, scrollTimer = null;
+
+// ===== 데이터 읽기 =====
+async function loadStock(){
+    date = roundDateKST();
+    stockInfo = await loadStockForRound(date);
+    masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태");
+}
+async function loadLogs(){
+    date = roundDateKST();
+    const snap = await fetchAll(() => sb.from("scan_log").select("*").eq("scan_date", date));
+    logs = [];
+    snap.forEach(d => { const r = d.data(); if (r.actual_qty !== null && r.actual_qty !== undefined) logs.push(r); });
+}
+
+// ===== 집계 =====
+function compute(){
+    const agg = {};
+    logs.forEach(r => {
+        const a = agg[r.lot_no] || (agg[r.lot_no] = { sum: 0, n: 0, latest: null });
+        a.sum += Number(r.actual_qty); a.n++;
+        if (!a.latest || r.scanned_at > a.latest.scanned_at) a.latest = r;
+    });
+    const by = {};
+    DEPARTMENTS.forEach(d => { by[d] = { name: d, target: 0, done: 0, short: 0, over: 0, partial: 0, pending: [], recent: [] }; });
+    const deptOfLot = {};
+    masterRows.forEach(m => {
+        const dn = m.department || "미분류";
+        const s = by[dn] || (by[dn] = { name: dn, target: 0, done: 0, short: 0, over: 0, partial: 0, pending: [], recent: [] });
+        deptOfLot[m.lot_no] = dn;
+        s.target++;
+        const a = agg[m.lot_no];
+        if (!a){ s.pending.push({ m, note: "" }); return; }
+        const q = Number(m.qty), qty = isFinite(q) ? q : null;
+        if (qty !== null && qty > 0 && SPLIT_DEPTS.indexOf(dn) >= 0 && a.sum < qty){
+            s.partial++; s.pending.push({ m, note: `분할 ${fmt(a.sum)}/${fmt(qty)}` }); return;
+        }
+        s.done++;
+        const stored = (a.latest.diff === null || a.latest.diff === undefined) ? null : Number(a.latest.diff);
+        const diff = (qty !== null && (a.n > 1 || stored === null)) ? a.sum - qty : stored;
+        if (diff !== null){ if (diff < 0) s.short++; else if (diff > 0) s.over++; }
+    });
+    // 최근 스캔: 대상 LOT 에 속한 입력만, 부서별로 최신 5건
+    logs.slice().sort((a, b) => (a.scanned_at < b.scanned_at ? 1 : -1)).forEach(r => {
+        const dn = deptOfLot[r.lot_no]; if (!dn) return;
+        if (by[dn].recent.length < 5) by[dn].recent.push(r);
+    });
+    stats = Object.values(by).filter(s => s.target > 0);
+    stats.forEach(s => { s.pct = s.target ? Math.round(s.done / s.target * 1000) / 10 : 0; });
+    stats.sort((a, b) => b.pct - a.pct || b.target - a.target);
+}
+
+// ===== 화면 =====
+function visible(){ return FIXED_DEPT ? stats.filter(s => s.name === FIXED_DEPT) : stats; }
+
+function render(){
+    const list = visible();
+    document.getElementById("roundInfo").textContent = `📅 실사 회차 ${date} (${relDayText(date)})`;
+    const si = document.getElementById("stockInfo");
+    const txt = stockInfoText(date, stockInfo);
+    let stale = false;
+    if (stockInfo && stockInfo.runAt){
+        const hrs = (Date.now() - Date.parse(stockInfo.runAt.replace(" ", "T") + "+09:00")) / 3600000;
+        stale = isFinite(hrs) && hrs > STOCK_STALE_HOURS;
+    }
+    si.className = (txt.indexOf("⚠️") === 0 || stale) ? "warn" : "";
+    si.textContent = txt + (stale ? ` · ${STOCK_STALE_HOURS}시간 넘게 갱신 안 됨` : "");
+
+    // 왼쪽: 전체 부서 진행률
+    const rank = document.getElementById("rank");
+    const cur = list.length ? list[curIdx % list.length].name : "";
+    rank.innerHTML = stats.map(s => `<div class="rank-item ${s.name === cur ? "cur" : ""} ${s.pct >= 100 ? "full" : ""}">
+        <div class="rank-top"><span>${esc(s.name)}</span><span>${s.pct}%</span></div>
+        <div class="bar"><i style="width:${Math.min(100, s.pct)}%"></i></div>
+        <div class="rank-sub">${s.done} / ${s.target} LOT</div></div>`).join("");
+
+    renderDetail();
+}
+
+function renderDetail(){
+    const el = document.getElementById("detail");
+    const list = visible();
+    if (!list.length){ el.innerHTML = `<div class="empty">표시할 부서가 없습니다. (대상 LOT 없음)</div>`; return; }
+    const s = list[curIdx % list.length];
+    const full = s.target > 0 && s.done >= s.target;
+    el.innerHTML = `<div class="hero ${full ? "full" : ""}">
+        <div class="hero-top"><span class="dept">${esc(s.name)}</span><span class="pct">${s.pct}%</span></div>
+        <div class="bar"><i style="width:${Math.min(100, s.pct)}%"></i></div>
+        <div class="counts"><span>완료 <b>${s.done}</b> / 대상 <b>${s.target}</b></span>
+        <span class="c-short">부족 <b>${s.short}</b></span><span class="c-over">초과 <b>${s.over}</b></span>
+        ${SPLIT_DEPTS.indexOf(s.name) >= 0 ? `<span class="c-part">분할 진행 <b>${s.partial}</b></span>` : ""}</div></div>
+      <div class="lower">
+        <div class="panel"><h2>${full ? "✅ 실사 완료" : `아직 안 한 LOT (${s.pending.length}건)`}</h2>
+          <div class="list" id="pendList">${full ? '<div class="allclear">모든 LOT 실사가 끝났습니다. 수고하셨습니다!</div>'
+            : s.pending.map(p => `<div class="row"><span class="l">${esc(p.m.item_name || p.m.item_no || "-")}<small>${esc(p.m.lot_no)}</small></span><span class="r">${esc(p.note || (fmt(p.m.qty) + " " + (p.m.unit || "")))}</span></div>`).join("")}</div></div>
+        <div class="panel"><h2>최근 스캔</h2><div class="list">${s.recent.length
+            ? s.recent.map(r => `<div class="row"><span class="l">${esc(r.scanned_by || "-")}<small>${esc(r.lot_no)}</small></span><span class="r">${esc((r.scanned_at || "").slice(11, 16))}</span></div>`).join("")
+            : '<div class="empty">아직 스캔 기록이 없습니다.</div>'}</div></div>
+      </div>`;
+    startAutoScroll(document.getElementById("pendList"));
+}
+
+// 목록이 화면보다 길면 천천히 아래로 스크롤했다가 맨 위로 돌아감
+function startAutoScroll(el){
+    if (scrollTimer){ clearInterval(scrollTimer); scrollTimer = null; }
+    if (!el || el.scrollHeight <= el.clientHeight + 4) return;
+    let pause = 0;
+    scrollTimer = setInterval(() => {
+        if (pause > 0){ pause--; return; }
+        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1){ pause = 60; el.scrollTop = 0; return; }
+        el.scrollTop += 1;
+    }, 50);
+}
+
+// ===== 부서 돌려가며 보기 =====
+setInterval(() => {
+    if (FIXED_DEPT) return;
+    const n = visible().length; if (n < 2) return;
+    curIdx = (curIdx + 1) % n;
+    render();
+}, ROTATE_SEC * 1000);
+
+// ===== 갱신 =====
+let busy = false, lastOk = "";
+async function refresh(withStock){
+    if (busy) return; busy = true;
+    try {
+        if (withStock || !stockInfo || date !== roundDateKST()) await loadStock();
+        await loadLogs();
+        compute(); render();
+        lastOk = kstNow().slice(11, 19);
+        showLive();
+    } catch(e){
+        console.error(e);
+        document.getElementById("liveInfo").innerHTML = `<span class="bad">❌ 조회 실패 - 자동으로 다시 시도합니다</span>`;
+    } finally { busy = false; }
+}
+
+let rtState = "연결 중", debounce = null;
+function showLive(){
+    const ok = rtState === "SUBSCRIBED";
+    document.getElementById("liveInfo").innerHTML = (ok ? '<span class="ok">● 실시간 연결</span>' : '<span class="warn">● 실시간 대기 (1분마다 조회)</span>') + ` · 갱신 ${lastOk}`;
+}
+
+// Supabase Realtime: scan_log 에 입력/수정이 생기면 2초 뒤 한 번만 다시 조회
+// (Supabase 대시보드 → Database → Replication 에서 scan_log 의 Realtime 을 켜야 동작. 꺼져 있어도 1분마다 조회하므로 화면은 계속 갱신됨)
+try {
+    sb.channel("monitor-scan-log")
+      .on("postgres_changes", { event: "*", schema: "public", table: "scan_log" }, () => {
+          if (debounce) clearTimeout(debounce);
+          debounce = setTimeout(() => refresh(false), 2000);
+      })
+      .subscribe(status => { rtState = status; showLive(); });
+} catch(e){ console.error("Realtime 구독 실패", e); }
+
+setInterval(() => refresh(false), LOG_POLL_SEC * 1000);
+setInterval(() => refresh(true), STOCK_REFRESH_MIN * 60 * 1000);
+refresh(true);
+</script>
+</body>
+</html>
