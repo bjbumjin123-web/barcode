@@ -123,7 +123,7 @@ function pickCurrent(){
 // ===== 그리기 =====
 function renderRank(){
     document.getElementById("rank").innerHTML = stats.slice(0, 8).map(s => { const [a, b] = splitName(s.name);
-        return `<div class="rank-item ${s.name === curName ? "cur" : ""} ${s.pct >= 100 ? "full" : ""}">
+        return `<div class="rank-item ${s.name === curName ? "cur" : ""}">
         <div class="nm"><b>${esc(a)}</b>${b ? `<span>${esc(b)}</span>` : ""}</div>
         <div class="mid"><div class="bar"><i style="width:${Math.min(100, s.pct)}%"></i></div><div class="cnt">${s.done}/${s.target}</div></div>
         <div class="pc">${s.pct}%</div></div>`; }).join("");
@@ -132,12 +132,12 @@ function renderDetail(){
     const el = document.getElementById("detail"), s = stats.find(x => x.name === curName);
     if (!s){ el.innerHTML = '<div class="empty">표시할 부서가 없습니다. (대상 LOT 없음)</div>'; return; }
     const full = s.done >= s.target, [a, b] = splitName(s.name);
-    el.innerHTML = `<div class="hero ${full ? "full" : ""}">
+    el.innerHTML = `<div class="hero">
         <div class="hero-top"><span class="dept">${esc(a)}${b ? `<small>${esc(b)}</small>` : ""}</span><span class="pct">${s.pct}%</span></div>
         <div class="bar"><i style="width:${Math.min(100, s.pct)}%"></i></div>
-        <div class="counts"><span>완료 <b>${s.done}</b> / 대상 <b>${s.target}</b></span><span class="c-short">부족 <b>${s.short}</b></span><span class="c-over">초과 <b>${s.over}</b></span>${SPLIT_DEPTS.indexOf(s.name) >= 0 ? `<span class="c-part">분할 <b>${s.partial}</b></span>` : ""}</div></div>
+        <div class="counts"><span>완료 <b>${s.done}</b> / 대상 <b>${s.target}</b></span><span class="c-short">부족 <b>${s.short}</b></span><span class="c-over">초과 <b>${s.over}</b></span><span class="c-part">분할 <b>${s.partial}</b></span></div></div>
       <div class="lower">
-        <div class="panel"><h2>${full ? "✅ 실사 완료" : `아직 안 한 LOT (${s.pending.length}건)`}</h2><div class="list" id="pendList">${full ? '<div class="allclear">모든 LOT 실사가<br>끝났습니다. 수고하셨습니다!</div>'
+        <div class="panel"><h2>아직 안 한 LOT (${s.pending.length}건)</h2><div class="list" id="pendList">${full ? '<div class="empty">모든 LOT 실사가 끝났습니다.</div>'
           : s.pending.map(p => `<div class="row"><span class="l">${esc(p.m.item_name || p.m.item_no || "-")}<small>${esc(p.m.lot_no)}</small></span><span class="r">${esc(p.note || (fmt(p.m.qty) + " " + (p.m.unit || "")))}</span></div>`).join("")}</div></div>
         <div class="panel"><h2>최근 스캔</h2><div class="list">${s.recent.length
           ? s.recent.map(r => `<div class="row"><span class="l">${esc(r.scanned_by || "-")}<small>${esc(r.lot_no)}</small></span><span class="r">${esc((r.scanned_at || "").slice(11, 16))}</span></div>`).join("")
