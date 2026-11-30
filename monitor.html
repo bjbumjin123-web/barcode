@@ -31,7 +31,8 @@ main{flex:1;display:grid;grid-template-columns:560px 1fr;gap:24px;padding:24px 2
 .hero .bar{height:36px;border-radius:18px;} .hero .bar i{border-radius:18px;}
 .counts{display:flex;gap:56px;font-size:42px;white-space:nowrap;} .counts b{font-size:1.2em;}
 .c-short{color:#ff8a8a;} .c-over{color:#ffb84d;} .c-part{color:#c792ea;}
-.lower{display:grid;grid-template-columns:880px 1fr;gap:20px;min-height:0;}
+.lower{display:grid;grid-template-columns:1fr;gap:20px;min-height:0;}
+.irow .l small{font-size:30px;font-weight:400;color:#8a97a5;margin-left:18px;}
 .panel{background:#151a20;border:3px solid #232b34;border-radius:18px;padding:16px 28px;display:flex;flex-direction:column;min-height:0;}
 .panel h2{margin:0 0 8px;height:48px;line-height:48px;font-size:34px;color:#aab6c3;flex:none;white-space:nowrap;}
 .list{flex:1;min-height:0;overflow:hidden;}
@@ -123,7 +124,7 @@ function groupItems(pending){
     const g = {};
     pending.forEach(m => {
         const key = (m.item_no || "").toString().trim() || (m.item_name || "").toString().trim() || m.lot_no;
-        const x = g[key] || (g[key] = { name: m.item_name || m.item_no || "-", count: 0 });
+        const x = g[key] || (g[key] = { name: m.item_name || m.item_no || "-", no: (m.item_no || "").toString().trim(), count: 0 });
         x.count++;
     });
     return Object.values(g).sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -152,18 +153,14 @@ function renderDetail(){
     if (!s){ el.innerHTML = '<div class="empty">표시할 부서가 없습니다. (대상 LOT 없음)</div>'; return; }
     const [a, b] = splitName(s.name), items = groupItems(s.pending), more = items.length - ITEM_ROWS;
     const itemHtml = items.length
-        ? items.slice(0, ITEM_ROWS).map(i => `<div class="irow"><span class="l">${esc(i.name)}</span><span class="r">${i.count}개</span></div>`).join("") + (more > 0 ? `<div class="more">외 ${more}개 품목</div>` : "")
+        ? items.slice(0, ITEM_ROWS).map(i => `<div class="irow"><span class="l">${esc(i.name)}${i.no && i.no !== i.name ? `<small>${esc(i.no)}</small>` : ""}</span><span class="r">${i.count}개</span></div>`).join("") + (more > 0 ? `<div class="more">외 ${more}개 품목</div>` : "")
         : '<div class="empty">모든 LOT 실사가 끝났습니다.</div>';
-    const scanHtml = s.recent.length
-        ? s.recent.map(r => `<div class="srow"><b>${esc(r.scanned_by || "-")}</b><span>${esc((r.scanned_at || "").slice(11, 16))}</span></div>`).join("")
-        : '<div class="empty">아직 스캔 기록이 없습니다.</div>';
     el.innerHTML = `<div class="hero">
         <div class="hero-top"><span class="dept">${esc(a)}${b ? `<small>${esc(b)}</small>` : ""}</span><span class="pct">${s.pct}%</span></div>
         <div class="bar"><i style="width:${Math.min(100, s.pct)}%"></i></div>
         <div class="counts"><span>완료 <b>${s.done}</b> / 대상 <b>${s.target}</b></span><span class="c-short">부족 <b>${s.short}</b></span><span class="c-over">초과 <b>${s.over}</b></span><span class="c-part">분할 <b>${s.partial}</b></span></div></div>
       <div class="lower">
-        <div class="panel"><h2>아직 안 한 품목 (${items.length}개)</h2><div class="list">${itemHtml}</div></div>
-        <div class="panel"><h2>최근 스캔</h2><div class="list">${scanHtml}</div></div></div>`;
+        <div class="panel"><h2>아직 안 한 품목 (${items.length}개)</h2><div class="list">${itemHtml}</div></div></div>`;
 }
 function renderHeader(){
     document.getElementById("roundInfo").textContent = `📅 실사 회차 ${date} (${relDayText(date)})`;
