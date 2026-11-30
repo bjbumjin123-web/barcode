@@ -8,7 +8,7 @@
 *{box-sizing:border-box;}
 html,body{margin:0;height:100%;background:#000;overflow:hidden;}
 body{font-family:-apple-system,"Malgun Gothic",Arial,sans-serif;color:#eee;}
-/* 1920x1080 고정 도화지를 화면 크기에 맞춰 통째로 확대/축소 -> 어느 컴퓨터에서 열어도 같은 모양 */
+/* 1920x1080 고정 도화지를 화면 크기에 맞춰 통째로 확대/축소 -> 어느 컴퓨터/태블릿에서 열어도 같은 모양 */
 #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:center center;background:#0d0f12;display:flex;flex-direction:column;}
 header{height:84px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 28px;background:#151a20;border-bottom:2px solid #2a323c;}
 header h1{margin:0;font-size:46px;}
@@ -23,25 +23,27 @@ main{flex:1;display:grid;grid-template-columns:560px 1fr;gap:24px;padding:24px 2
 .pc{font-size:44px;font-weight:800;color:#4fc3ff;text-align:right;}
 .bar{background:#262e37;border-radius:10px;overflow:hidden;}
 .bar i{display:block;height:100%;background:#4fc3ff;border-radius:10px;transition:width .6s;}
-.rank-item.full .bar i,.hero.full .bar i{background:#00e676;} .rank-item.full .pc,.hero.full .pct{color:#00e676;}
 .detail{display:grid;grid-template-rows:320px 1fr;gap:20px;min-height:0;}
 .hero{background:#151a20;border:3px solid #232b34;border-radius:18px;padding:18px 32px;display:flex;flex-direction:column;justify-content:space-between;}
-.hero.full{background:#0f2a1a;border-color:#00e676;}
 .hero-top{display:flex;align-items:center;justify-content:space-between;}
 .dept{font-size:96px;font-weight:800;white-space:nowrap;} .dept small{font-size:44px;color:#8a97a5;font-weight:600;margin-left:16px;}
 .pct{font-size:150px;font-weight:800;color:#4fc3ff;line-height:1;}
 .hero .bar{height:36px;border-radius:18px;} .hero .bar i{border-radius:18px;}
 .counts{display:flex;gap:56px;font-size:42px;white-space:nowrap;} .counts b{font-size:1.2em;}
 .c-short{color:#ff8a8a;} .c-over{color:#ffb84d;} .c-part{color:#c792ea;}
-.lower{display:grid;grid-template-columns:820px 1fr;gap:20px;min-height:0;}
-.panel{background:#151a20;border:3px solid #232b34;border-radius:18px;padding:16px 24px;display:flex;flex-direction:column;min-height:0;}
+.lower{display:grid;grid-template-columns:880px 1fr;gap:20px;min-height:0;}
+.panel{background:#151a20;border:3px solid #232b34;border-radius:18px;padding:16px 28px;display:flex;flex-direction:column;min-height:0;}
 .panel h2{margin:0 0 8px;height:48px;line-height:48px;font-size:34px;color:#aab6c3;flex:none;white-space:nowrap;}
-.list{flex:1;overflow:hidden;min-height:0;}
-.row{height:64px;display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:1px solid #232b34;font-size:32px;}
-.row .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;} .row .r{color:#8a97a5;white-space:nowrap;font-size:30px;}
-.row small{color:#8a97a5;font-size:.72em;margin-left:12px;}
+.list{flex:1;min-height:0;overflow:hidden;}
+/* 안 한 품목: 5줄 고정 */
+.irow{height:86px;display:flex;justify-content:space-between;align-items:center;gap:20px;border-bottom:1px solid #232b34;}
+.irow .l{font-size:44px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.irow .r{font-size:44px;font-weight:800;color:#ffb84d;white-space:nowrap;}
+.more{height:60px;line-height:60px;text-align:center;font-size:30px;color:#8a97a5;}
+/* 최근 스캔: 3명 고정 */
+.srow{height:120px;display:flex;flex-direction:column;justify-content:center;border-bottom:1px solid #232b34;}
+.srow b{font-size:44px;} .srow span{font-size:30px;color:#8a97a5;}
 .empty{color:#8a97a5;font-size:32px;padding:24px 0;}
-.allclear{color:#00e676;font-size:54px;font-weight:800;padding:40px 0;line-height:1.3;}
 </style>
 </head>
 <body>
@@ -66,13 +68,14 @@ const params = new URLSearchParams(location.search);
 const FIXED_DEPT = params.get("dept") || "";
 const ROTATE_SEC = Math.max(5, Number(params.get("sec")) || 15);
 const STOCK_REFRESH_MIN = 10, LOG_POLL_SEC = 60, STOCK_STALE_HOURS = 13;
+const ITEM_ROWS = 5, SCAN_ROWS = 3;
 const DEPARTMENTS = ["주조", "1F(가공생산)", "2F(검사/포장)", "청우", "자재", "외주", "영업", "미분류"];   // 순환 순서 고정
 const SPLIT_DEPTS = ["1F(가공생산)", "청우"];
 
 const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
 const splitName = n => { const m = /^(.+?)\((.+)\)$/.exec(n); return m ? [m[1], m[2]] : [n, ""]; };
 
-let date = roundDateKST(), stockInfo = null, masterRows = [], logs = [], stats = [], curName = "", scrollTimer = null;
+let date = roundDateKST(), stockInfo = null, masterRows = [], logs = [], stats = [], curName = "";
 
 // ===== 화면 크기에 맞춰 도화지 확대/축소 =====
 const stage = document.getElementById("stage");
@@ -96,18 +99,34 @@ function compute(){
         const s = by[dn] || (by[dn] = { name: dn, target: 0, done: 0, short: 0, over: 0, partial: 0, pending: [], recent: [] });
         deptOfLot[m.lot_no] = dn; s.target++;
         const a = agg[m.lot_no];
-        if (!a){ s.pending.push({ m, note: "" }); return; }
+        if (!a){ s.pending.push(m); return; }
         const q = Number(m.qty), qty = isFinite(q) ? q : null;
-        if (qty !== null && qty > 0 && SPLIT_DEPTS.indexOf(dn) >= 0 && a.sum < qty){ s.partial++; s.pending.push({ m, note: `분할 ${fmt(a.sum)}/${fmt(qty)}` }); return; }
+        if (qty !== null && qty > 0 && SPLIT_DEPTS.indexOf(dn) >= 0 && a.sum < qty){ s.partial++; s.pending.push(m); return; }
         s.done++;
         const stored = (a.latest.diff === null || a.latest.diff === undefined) ? null : Number(a.latest.diff);
         const diff = (qty !== null && (a.n > 1 || stored === null)) ? a.sum - qty : stored;
         if (diff !== null){ if (diff < 0) s.short++; else if (diff > 0) s.over++; }
     });
-    logs.slice().sort((a, b) => (a.scanned_at < b.scanned_at ? 1 : -1)).forEach(r => { const dn = deptOfLot[r.lot_no]; if (dn && by[dn].recent.length < 8) by[dn].recent.push(r); });
+    // 최근 스캔: 부서별로 서로 다른 사람 최대 3명 (가장 최근 스캔 기준)
+    logs.slice().sort((a, b) => (a.scanned_at < b.scanned_at ? 1 : -1)).forEach(r => {
+        const dn = deptOfLot[r.lot_no]; if (!dn) return;
+        const rec = by[dn].recent, who = r.scanned_by || "-";
+        if (rec.length < SCAN_ROWS && !rec.some(x => (x.scanned_by || "-") === who)) rec.push(r);
+    });
     stats = Object.values(by).filter(s => s.target > 0);
     stats.forEach(s => { s.pct = Math.round(s.done / s.target * 1000) / 10; });
     stats.sort((a, b) => b.pct - a.pct || b.target - a.target);      // 왼쪽 순위표는 진행률 순
+}
+
+// 안 한 LOT 을 품번이 같은 것끼리 묶어서 남은 LOT 개수 많은 순(같으면 이름순)으로 정렬
+function groupItems(pending){
+    const g = {};
+    pending.forEach(m => {
+        const key = (m.item_no || "").toString().trim() || (m.item_name || "").toString().trim() || m.lot_no;
+        const x = g[key] || (g[key] = { name: m.item_name || m.item_no || "-", count: 0 });
+        x.count++;
+    });
+    return Object.values(g).sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
 // ===== 지금 보여줄 부서: 시계 기준이라 모든 컴퓨터가 같음 =====
@@ -131,18 +150,20 @@ function renderRank(){
 function renderDetail(){
     const el = document.getElementById("detail"), s = stats.find(x => x.name === curName);
     if (!s){ el.innerHTML = '<div class="empty">표시할 부서가 없습니다. (대상 LOT 없음)</div>'; return; }
-    const full = s.done >= s.target, [a, b] = splitName(s.name);
+    const [a, b] = splitName(s.name), items = groupItems(s.pending), more = items.length - ITEM_ROWS;
+    const itemHtml = items.length
+        ? items.slice(0, ITEM_ROWS).map(i => `<div class="irow"><span class="l">${esc(i.name)}</span><span class="r">${i.count}개</span></div>`).join("") + (more > 0 ? `<div class="more">외 ${more}개 품목</div>` : "")
+        : '<div class="empty">모든 LOT 실사가 끝났습니다.</div>';
+    const scanHtml = s.recent.length
+        ? s.recent.map(r => `<div class="srow"><b>${esc(r.scanned_by || "-")}</b><span>${esc((r.scanned_at || "").slice(11, 16))}</span></div>`).join("")
+        : '<div class="empty">아직 스캔 기록이 없습니다.</div>';
     el.innerHTML = `<div class="hero">
         <div class="hero-top"><span class="dept">${esc(a)}${b ? `<small>${esc(b)}</small>` : ""}</span><span class="pct">${s.pct}%</span></div>
         <div class="bar"><i style="width:${Math.min(100, s.pct)}%"></i></div>
         <div class="counts"><span>완료 <b>${s.done}</b> / 대상 <b>${s.target}</b></span><span class="c-short">부족 <b>${s.short}</b></span><span class="c-over">초과 <b>${s.over}</b></span><span class="c-part">분할 <b>${s.partial}</b></span></div></div>
       <div class="lower">
-        <div class="panel"><h2>아직 안 한 LOT (${s.pending.length}건)</h2><div class="list" id="pendList">${full ? '<div class="empty">모든 LOT 실사가 끝났습니다.</div>'
-          : s.pending.map(p => `<div class="row"><span class="l">${esc(p.m.item_name || p.m.item_no || "-")}<small>${esc(p.m.lot_no)}</small></span><span class="r">${esc(p.note || (fmt(p.m.qty) + " " + (p.m.unit || "")))}</span></div>`).join("")}</div></div>
-        <div class="panel"><h2>최근 스캔</h2><div class="list">${s.recent.length
-          ? s.recent.map(r => `<div class="row"><span class="l">${esc(r.scanned_by || "-")}<small>${esc(r.lot_no)}</small></span><span class="r">${esc((r.scanned_at || "").slice(11, 16))}</span></div>`).join("")
-          : '<div class="empty">아직 스캔 기록이 없습니다.</div>'}</div></div></div>`;
-    startAutoScroll(document.getElementById("pendList"));
+        <div class="panel"><h2>아직 안 한 품목 (${items.length}개)</h2><div class="list">${itemHtml}</div></div>
+        <div class="panel"><h2>최근 스캔</h2><div class="list">${scanHtml}</div></div></div>`;
 }
 function renderHeader(){
     document.getElementById("roundInfo").textContent = `📅 실사 회차 ${date} (${relDayText(date)})`;
@@ -153,17 +174,6 @@ function renderHeader(){
     si.textContent = txt + (stale ? ` · ${STOCK_STALE_HOURS}시간 넘게 갱신 안 됨` : "");
 }
 function renderAll(){ curName = pickCurrent(); renderHeader(); renderRank(); renderDetail(); }
-
-function startAutoScroll(el){
-    if (scrollTimer){ clearInterval(scrollTimer); scrollTimer = null; }
-    if (!el || el.scrollHeight <= el.clientHeight + 4) return;
-    let pause = 40;
-    scrollTimer = setInterval(() => {
-        if (pause > 0){ pause--; return; }
-        if (el.scrollTop + el.clientHeight >= el.scrollHeight - 1){ pause = 60; el.scrollTop = 0; return; }
-        el.scrollTop += 1;
-    }, 50);
-}
 
 // 1초마다 시계 확인 -> 부서가 바뀔 때만 다시 그림
 setInterval(() => { const n = pickCurrent(); if (n !== curName){ curName = n; renderRank(); renderDetail(); } }, 1000);
