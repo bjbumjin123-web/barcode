@@ -46,7 +46,9 @@ export const DEPARTMENTS_W = DEPARTMENTS.concat([WAIT_DEPT]);
 
 // 여러 부서를 체크로 골라서 합쳐 보는 선택창 (기존 <select> 를 숨기고 그 자리에 버튼을 만듦)
 //  - 아무것도 체크하지 않으면 전체 부서. picker.has(부서명) 으로 지금 선택에 포함되는지 확인.
-export function makeDeptPicker(sel, depts, onChange){
+export function makeDeptPicker(sel, depts, onChange, opt = {}){
+    const allLabel = opt.allLabel || "전체 부서", unit = opt.unit || "부서";
+    let items = depts.slice();
     if (!document.getElementById("dept-pick-style")){
         const st = document.createElement("style"); st.id = "dept-pick-style";
         st.textContent = ".dept-pick-btn{padding:6px;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;letter-spacing:-0.3px;white-space:nowrap;flex:0 0 auto;cursor:pointer;font-weight:normal;}" +
@@ -64,10 +66,10 @@ export function makeDeptPicker(sel, depts, onChange){
     panel.className = "dept-pick-panel"; panel.style.display = "none";
     document.body.appendChild(panel);
     const chosen = new Set();
-    const label = () => { btn.textContent = (chosen.size === 0 ? "전체 부서" : chosen.size === 1 ? Array.from(chosen)[0] : chosen.size + "개 부서") + " ▾"; };
+    const label = () => { btn.textContent = (chosen.size === 0 ? allLabel : chosen.size === 1 ? Array.from(chosen)[0] : chosen.size + "개 " + unit) + " ▾"; };
     const build = () => {
-        panel.innerHTML = `<label><input type="checkbox" data-all${chosen.size === 0 ? " checked" : ""}> 전체 부서</label>` +
-            depts.map(d => `<label${d === WAIT_DEPT ? ' class="sep"' : ""}><input type="checkbox" value="${esc(d)}"${chosen.has(d) ? " checked" : ""}> ${esc(d)}</label>`).join("");
+        panel.innerHTML = `<label><input type="checkbox" data-all${chosen.size === 0 ? " checked" : ""}> ${esc(allLabel)}</label>` +
+            items.map(d => `<label${d === WAIT_DEPT ? ' class="sep"' : ""}><input type="checkbox" value="${esc(d)}"${chosen.has(d) ? " checked" : ""}> ${esc(d)}</label>`).join("");
         panel.querySelectorAll("input").forEach(cb => {
             cb.onchange = () => {
                 if (cb.hasAttribute("data-all")) chosen.clear();
@@ -87,7 +89,7 @@ export function makeDeptPicker(sel, depts, onChange){
     };
     document.addEventListener("click", e => { if (!panel.contains(e.target) && e.target !== btn) panel.style.display = "none"; });
     label();
-    return { has: d => chosen.size === 0 || chosen.has(d), size: () => chosen.size };
+    return { has: d => chosen.size === 0 || chosen.has(d), size: () => chosen.size, setItems: list => { items = list.slice(); if (panel.style.display !== "none") build(); } };
 }
 
 // d.data() 형태로 읽을 수 있게 감싸는 도우미 (기존 코드 호환용)

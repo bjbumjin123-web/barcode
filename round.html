@@ -51,6 +51,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 <div class="toolbar">
 <select id="dateInput"></select>
 <select id="deptSelect"><option value="">전체 부서</option></select>
+<select id="whSelect" title="창고"></select>
 <select id="runInput" title="비교할 재고 저장 시점"></select>
 <input type="text" id="qInput" placeholder="LOT/품번/품명" style="width:110px;">
 <button class="btn-export" id="refreshBtn">🔄 새로고침</button>
@@ -93,6 +94,7 @@ let allItems = [];         // 화면에 쓰는 LOT 목록 (미확인 + 스캔한
 let links = [], linkOf = {}, outsideItems = [], pick = {};   // 대상 외 입력 -> 미확인 LOT 연결(lot_link) 관련
 
 const deptPick = makeDeptPicker(deptSelect, DEPARTMENTS_W, () => render());   // 여러 부서 체크 + 대기 품목
+const whPick = makeDeptPicker(document.getElementById("whSelect"), [], () => render(), { allLabel: "전체 창고", unit: "창고" });   // 여러 창고 체크 (목록은 데이터에서 채움)
 
 const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
 const signed = d => (d === null || d === undefined) ? "-" : (d > 0 ? "+" : d < 0 ? "−" : "") + fmt(Math.abs(d));
@@ -128,6 +130,7 @@ async function loadData(){
 
         await loadFallback();
         allItems = computeAll();
+        whPick.setItems(Array.from(new Set(allItems.map(e => e.warehouse).filter(Boolean))).sort());
         render();
     } catch(e){
         console.error(e);
@@ -234,7 +237,7 @@ function computeAll(){
         if (isExcludedItem({ item_no: fb.item_no || L.stock_item_no || "" })) return;
         outsideItems.push({
             lot_no: lot, department: fb.department || L.stock_dept || "", item_no: fb.item_no || L.stock_item_no || "",
-            item_name: fb.item_name || L.stock_item_name || "", unit: fb.unit || L.stock_unit || "",
+            item_name: fb.item_name || L.stock_item_name || "", unit: fb.unit || L.stock_unit || "", warehouse: fb.warehouse || L.stock_wh || "",
             sum: r.sum, n: r.n, by: L.scanned_by || "", at: L.scanned_at || "", link: linkOf[lot] || null
         });
     });
@@ -258,8 +261,47 @@ function filtered(){
     const q = qInput.value.trim().toLowerCase();
     return allItems.filter(e => {
         if (!deptPick.has(effDept(e))) return false;
+        if (!whPick.has(e.warehouse || "")) return false;
         if (q && (e.lot_no + " " + e.item_no + " " + e.item_name).toLowerCase().indexOf(q) === -1) return false;
         return true;
+    });
+}
+
+// ===== 열 제목을 눌러 정렬 (오름차순 ▲ → 내림차순 ▼ → 원래 순서) =====
+let sortLabel = "", sortDir = 0;
+const _num = v => (v === null || v === undefined || v === "" || !isFinite(Number(v))) ? null : Number(v);
+const SORT_GET = {
+    "LOT NO": e => e.lot_no, "스캔한 LOT": e => e.lot_no, "부서": e => e.department || null, "품번": e => e.item_no || null, "품명": e => e.item_name || null,
+    "LOT상태": e => statusText(e), "수량": e => _num(e.qty), "시스템수량": e => _num(e.qty), "누적 확인": e => e.n ? _num(e.cum) : null, "실제수량": e => _num(e.cum),
+    "입력수량": e => _num(e.sum), "차이": e => _num(e.diff), "입력횟수": e => _num(e.n), "창고": e => e.warehouse || null,
+    "확인시각": e => e.at || null, "확인자": e => e.by || null, "확인부서": e => e.scanDept || null, "비고": e => e.note || null
+};
+function sortRows(rows){
+    const g = SORT_GET[sortLabel];
+    if (!g || !sortDir) return rows;
+    return rows.slice().sort((a, b) => {
+        let x = g(a), y = g(b);
+        if (x === "" || x === undefined) x = null;
+        if (y === "" || y === undefined) y = null;
+        if (x === null && y === null) return 0;
+        if (x === null) return 1;      // 값이 없는 줄은 항상 아래
+        if (y === null) return -1;
+        const c = (typeof x === "number" && typeof y === "number") ? x - y : String(x).localeCompare(String(y), "ko");
+        return c * sortDir;
+    });
+}
+function decorateSort(){
+    content.querySelectorAll("thead th").forEach(th => {
+        const label = th.textContent.replace(/ [▲▼]$/, "").trim();
+        if (!SORT_GET[label]) return;
+        th.style.cursor = "pointer"; th.title = "눌러서 정렬 (▲ → ▼ → 원래 순서)";
+        if (label === sortLabel && sortDir){ th.textContent = label + (sortDir === 1 ? " ▲" : " ▼"); th.style.color = "#4fc3ff"; }
+        th.onclick = () => {
+            if (sortLabel !== label){ sortLabel = label; sortDir = 1; }
+            else if (sortDir === 1) sortDir = -1;
+            else { sortLabel = ""; sortDir = 0; }
+            render();
+        };
     });
 }
 
@@ -270,6 +312,7 @@ function filteredOutside(){
     const q = qInput.value.trim().toLowerCase();
     return outsideItems.filter(o => {
         if ((o.department || isWaitingItem(o)) && !deptPick.has(effDept(o))) return false;
+        if (o.warehouse && !whPick.has(o.warehouse)) return false;
         if (q && (o.lot_no + " " + o.item_no + " " + o.item_name).toLowerCase().indexOf(q) === -1) return false;
         return true;
     }).sort((a, b) => (a.link ? 1 : 0) - (b.link ? 1 : 0) || (a.at < b.at ? 1 : -1));
@@ -394,10 +437,10 @@ function render(){
     if (hasStock && outUnlinked > 0) s += `<div class="master-note">※ 재고에 없는 LOT ${outUnlinked}건은 확인됨(진행률)에서 제외됩니다. '대상 외 입력' 탭에서 같은 품번의 미확인 LOT 과 연결하면 확인됨으로 계산됩니다.</div>`;
     summary.innerHTML = s;
 
-    const rows = view === "outside" ? [] : list[view].slice().sort(VIEWS[view].sort);
+    const rows = view === "outside" ? [] : sortRows(list[view].slice().sort(VIEWS[view].sort));
     let html = "";
     if (view === "outside"){
-        html = outsideHtml(outs);
+        html = outsideHtml(sortRows(outs.slice()));
     } else if (!rows.length){
         html = `<div class="empty">${view === "unchecked" ? "🎉 이 날짜 기준으로 미확인 LOT이 없습니다." : "해당하는 LOT이 없습니다."}</div>`;
     } else if (view === "unchecked"){
@@ -422,8 +465,9 @@ function render(){
         if (view === "none") html += '<div class="master-note">재고에도 없고 스캔 당시 전산수량 기록도 없는 LOT입니다. LOT 번호 오인식이나 재고 미반영을 확인하세요.</div>';
     }
     content.innerHTML = html;
+    decorateSort();
     bindOutside();
-    document.querySelectorAll(".chip").forEach(c => { c.onclick = () => { currentView = c.dataset.view; render(); }; });
+    document.querySelectorAll(".chip").forEach(c => { c.onclick = () => { currentView = c.dataset.view; sortLabel = ""; sortDir = 0; render(); }; });
 }
 
 // 엑셀: '전체'(미확인 포함 모든 LOT, 상태 열 포함) + 부족/초과/분할 진행/전산수량 없음 시트
@@ -434,7 +478,7 @@ document.getElementById("exportBtn").onclick = () => {
     const toRow = (e, i) => [i + 1, ST_LABEL[e.st], e.lot_no, e.department, e.subcontract_type, e.item_no, e.item_name, statusText(e),
         e.qty === null || e.qty === undefined ? "" : e.qty, e.unit, e.warehouse, e.at, e.by, e.scanDept, e.n ? e.cum : "", e.diff === null ? "" : e.diff, e.n, e.note];
     const wb = XLSX.utils.book_new();
-    const sheet = (name, items) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([header].concat(items.map(toRow))), name);
+    const sheet = (name, items) => XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([header].concat(sortRows(items.slice()).map(toRow))), name);
     const rank = e => (e.st === "unchecked" ? 0 : e.st === "partial" ? 1 : 2);   // 전체 시트: 미확인 → 분할 진행 → 확인된 LOT 순
     sheet("전체", all.slice().sort((a, b) => rank(a) - rank(b)));
     ["short", "over", "partial", "none"].forEach(k => {
@@ -442,7 +486,7 @@ document.getElementById("exportBtn").onclick = () => {
         if (items.length) sheet(VIEWS[k].label, items);
     });
     const outs = filteredOutside();
-    if (outs.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["#", "스캔한 LOT", "품번", "품명", "입력수량", "연결 LOT", "연결한 사람", "확인시각"]].concat(outs.map((o, i) => [i + 1, o.lot_no, o.item_no, o.item_name, o.sum, o.link ? o.link.real_lot : "", o.link ? o.link.linked_by : "", o.at]))), "대상 외 입력");
+    if (outs.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["#", "스캔한 LOT", "품번", "품명", "입력수량", "연결 LOT", "연결한 사람", "확인시각"]].concat(sortRows(outs.slice()).map((o, i) => [i + 1, o.lot_no, o.item_no, o.item_name, o.sum, o.link ? o.link.real_lot : "", o.link ? o.link.linked_by : "", o.at]))), "대상 외 입력");
     XLSX.writeFile(wb, `실사현황_${dateInput.value}.xlsx`);
 };
 
