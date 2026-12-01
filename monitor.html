@@ -118,7 +118,7 @@ function compute(){
         const a = agg[m.lot_no];
         if (!a){ s.pending.push(m); return; }
         const q = Number(m.qty), qty = isFinite(q) ? q : null;
-        if (qty !== null && qty > 0 && SPLIT_DEPTS.indexOf(dn) >= 0 && a.sum < qty){ s.partial++; s.pending.push(m); return; }
+        if (qty !== null && qty > 0 && SPLIT_DEPTS.indexOf(dn) >= 0 && a.sum < qty && !a.linked){ s.partial++; s.pending.push(m); return; }
         s.done++;
         const stored = (a.latest.diff === null || a.latest.diff === undefined) ? null : Number(a.latest.diff);
         const diff = (qty !== null && (a.n > 1 || stored === null || a.linked)) ? a.sum - qty : stored;

@@ -167,7 +167,7 @@ function computeEntries(){
         if (m){
             const q = Number(m.qty);
             e.qty = isFinite(q) ? q : null;
-            if (e.qty !== null && e.qty > 0 && SPLIT_DEPTS.indexOf(m.department) >= 0 && a.sum < e.qty){
+            if (e.qty !== null && e.qty > 0 && SPLIT_DEPTS.indexOf(m.department) >= 0 && a.sum < e.qty && !a.linked){
                 e.cat = "partial"; e.diff = a.sum - e.qty;
             } else {
                 // 한 번만 입력하고 저장된 차이가 있으면 그 값, 여러 번 입력했거나 저장된 차이가 없으면 누적 합계 - 현재 전산수량
