@@ -38,6 +38,58 @@ export const isExcludedItem = r => !!r && _excludeSet.has(_normItem(r.item_no));
 //   false : 입력이 한 번이라도 있으면 확인됨으로 본다 ('분할 진행'은 참고용으로만 따로 보여줌)
 export const SPLIT_PENDING = false;
 
+// ★ 품명에 "_대기" 가 들어간 품목은 원래 부서에서 빼고 "대기 품목" 이라는 별도 부서로 따로 모아서 봅니다.
+export const WAIT_DEPT = "대기 품목";
+export const isWaitingItem = r => !!r && (r.item_name === null || r.item_name === undefined ? "" : r.item_name.toString()).indexOf("_대기") >= 0;
+export const effDept = r => isWaitingItem(r) ? WAIT_DEPT : ((r && r.department) || "");
+export const DEPARTMENTS_W = DEPARTMENTS.concat([WAIT_DEPT]);
+
+// 여러 부서를 체크로 골라서 합쳐 보는 선택창 (기존 <select> 를 숨기고 그 자리에 버튼을 만듦)
+//  - 아무것도 체크하지 않으면 전체 부서. picker.has(부서명) 으로 지금 선택에 포함되는지 확인.
+export function makeDeptPicker(sel, depts, onChange){
+    if (!document.getElementById("dept-pick-style")){
+        const st = document.createElement("style"); st.id = "dept-pick-style";
+        st.textContent = ".dept-pick-btn{padding:6px;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;letter-spacing:-0.3px;white-space:nowrap;flex:0 0 auto;cursor:pointer;font-weight:normal;}" +
+            ".dept-pick-panel{position:fixed;z-index:9999;background:#1c1c1c;border:1px solid #4fc3ff;border-radius:8px;padding:6px 4px;max-height:70vh;overflow:auto;min-width:170px;box-shadow:0 6px 20px rgba(0,0,0,.6);}" +
+            ".dept-pick-panel label{display:flex;align-items:center;gap:8px;padding:7px 12px;font-size:14px;color:#eee;cursor:pointer;white-space:nowrap;}" +
+            ".dept-pick-panel label:hover{background:#262e37;}.dept-pick-panel input{width:18px;height:18px;}" +
+            ".dept-pick-panel .sep{border-top:1px solid #444;margin-top:4px;padding-top:9px;color:#ffb84d;font-weight:bold;}";
+        document.head.appendChild(st);
+    }
+    sel.style.display = "none";
+    const btn = document.createElement("button");
+    btn.type = "button"; btn.className = "dept-pick-btn";
+    sel.parentNode.insertBefore(btn, sel);
+    const panel = document.createElement("div");
+    panel.className = "dept-pick-panel"; panel.style.display = "none";
+    document.body.appendChild(panel);
+    const chosen = new Set();
+    const label = () => { btn.textContent = (chosen.size === 0 ? "전체 부서" : chosen.size === 1 ? Array.from(chosen)[0] : chosen.size + "개 부서") + " ▾"; };
+    const build = () => {
+        panel.innerHTML = `<label><input type="checkbox" data-all${chosen.size === 0 ? " checked" : ""}> 전체 부서</label>` +
+            depts.map(d => `<label${d === WAIT_DEPT ? ' class="sep"' : ""}><input type="checkbox" value="${esc(d)}"${chosen.has(d) ? " checked" : ""}> ${esc(d)}</label>`).join("");
+        panel.querySelectorAll("input").forEach(cb => {
+            cb.onchange = () => {
+                if (cb.hasAttribute("data-all")) chosen.clear();
+                else if (cb.checked) chosen.add(cb.value); else chosen.delete(cb.value);
+                label(); build(); onChange();
+            };
+        });
+    };
+    btn.onclick = e => {
+        e.stopPropagation();
+        if (panel.style.display !== "none"){ panel.style.display = "none"; return; }
+        build();
+        const r = btn.getBoundingClientRect();
+        panel.style.left = Math.max(4, Math.min(r.left, window.innerWidth - 200)) + "px";
+        panel.style.top = (r.bottom + 4) + "px";
+        panel.style.display = "block";
+    };
+    document.addEventListener("click", e => { if (!panel.contains(e.target) && e.target !== btn) panel.style.display = "none"; });
+    label();
+    return { has: d => chosen.size === 0 || chosen.has(d), size: () => chosen.size };
+}
+
 // d.data() 형태로 읽을 수 있게 감싸는 도우미 (기존 코드 호환용)
 export const wrap = r => ({ id: r.id, data: () => r });
 

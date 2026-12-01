@@ -63,17 +63,17 @@ main{flex:1;display:grid;grid-template-columns:400px minmax(0,1fr);gap:24px;padd
 </div>
 
 <script type="module">
-import { sb, fetchAll, esc, roundDateKST, relDayText, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING } from "./common.js?v=9";
+import { sb, fetchAll, esc, roundDateKST, relDayText, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, WAIT_DEPT } from "./common.js?v=9";
 
 // monitor.html            : 전체 부서 순환 (모든 컴퓨터가 같은 시계 기준으로 같은 부서를 같은 순간에 보여줌)
 // monitor.html?dept=주조   : 해당 부서만 고정
 // monitor.html?sec=20     : 전환 간격(초, 기본 15)
 const params = new URLSearchParams(location.search);
-const FIXED_DEPT = params.get("dept") || "";
+const FIXED_DEPTS = (params.get("dept") || "").split(",").map(x => x.trim()).filter(Boolean);   // 예: ?dept=주조,청우  /  ?dept=대기 품목
 const ROTATE_SEC = Math.max(5, Number(params.get("sec")) || 15);
 const STOCK_REFRESH_MIN = 10, LOG_POLL_SEC = 60, STOCK_STALE_HOURS = 13;
 const ITEM_ROWS = 5, SCAN_ROWS = 3;
-const DEPARTMENTS = ["주조", "1F(가공생산)", "2F(검사/포장)", "청우", "자재", "외주", "영업", "미분류"];   // 순환 순서 고정
+const DEPARTMENTS = ["주조", "1F(가공생산)", "2F(검사/포장)", "청우", "자재", "외주", "영업", "미분류", WAIT_DEPT];   // 순환 순서 고정
 const SPLIT_DEPTS = ["1F(가공생산)", "청우"];
 
 const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
@@ -112,7 +112,7 @@ function compute(){
     const by = {}; DEPARTMENTS.forEach(d => { by[d] = { name: d, target: 0, done: 0, short: 0, over: 0, partial: 0, pending: [], recent: [] }; });
     const deptOfLot = {};
     masterRows.forEach(m => {
-        const dn = m.department || "미분류";
+        const dn = effDept(m) || "미분류";
         const s = by[dn] || (by[dn] = { name: dn, target: 0, done: 0, short: 0, over: 0, partial: 0, pending: [], recent: [] });
         deptOfLot[m.lot_no] = dn; s.target++;
         const a = agg[m.lot_no];
@@ -149,7 +149,7 @@ function groupItems(pending){
 // ===== 지금 보여줄 부서: 시계 기준이라 모든 컴퓨터가 같음 =====
 function rotation(){
     const names = DEPARTMENTS.filter(d => stats.some(s => s.name === d)).concat(stats.map(s => s.name).filter(n => DEPARTMENTS.indexOf(n) < 0));
-    return FIXED_DEPT ? names.filter(n => n === FIXED_DEPT) : names;
+    return FIXED_DEPTS.length ? names.filter(n => FIXED_DEPTS.indexOf(n) >= 0) : names;
 }
 function pickCurrent(){
     const names = rotation(); if (!names.length) return "";

@@ -51,7 +51,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div id="content"><div class="empty">불러오는 중...</div></div>
 
 <script type="module">
-import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, isExcludedItem } from "./common.js?v=9";
+import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, isExcludedItem, effDept, DEPARTMENTS_W, makeDeptPicker } from "./common.js?v=9";
 renderNavbar("diff");
 
 const STOCK_COL = "stock";
@@ -73,7 +73,7 @@ let dateLogs = [];         // 선택한 회차 날짜의 수량 입력 기록
 let fallbackByLot = {};    // 최신 재고에 없는 LOT 의 품번/품명 보충용(최근 10일 재고)
 let linkMap = {};          // 대상 외 입력 -> 미확인 LOT 연결(lot_link): 스캔한 LOT -> 실제 LOT
 
-DEPARTMENTS.forEach(d => { const o = document.createElement("option"); o.value = d; o.textContent = d; deptSelect.appendChild(o); });
+const deptPick = makeDeptPicker(deptSelect, DEPARTMENTS_W, () => render());   // 여러 부서 체크 + 대기 품목
 
 function esc(s){
     if (s === null || s === undefined) return "";
@@ -188,9 +188,9 @@ function computeEntries(){
 }
 
 function filtered(){
-    const dept = deptSelect.value, q = qInput.value.trim().toLowerCase();
+    const q = qInput.value.trim().toLowerCase();
     return computeEntries().filter(e => {
-        if (dept && e.department !== dept) return false;
+        if (!deptPick.has(effDept(e))) return false;
         if (q && (e.lot_no + " " + e.item_no + " " + e.item_name).toLowerCase().indexOf(q) === -1) return false;
         return true;
     });
@@ -255,7 +255,6 @@ async function initDates(){
     catch(e){ console.error(e); fillDateSelect(dateInput, [], roundDateKST(), "entry"); }
 }
 dateInput.addEventListener("change", loadData);
-deptSelect.addEventListener("change", render);
 qInput.addEventListener("input", render);
 
 // 화면을 켜둔 채 방치해도 계속 조회가 나가지 않도록 유휴 5분이면 스캔 화면으로 이동

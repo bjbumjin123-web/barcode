@@ -60,7 +60,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 <div id="content"></div>
 
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING } from "./common.js?v=9";
+import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, DEPARTMENTS_W, makeDeptPicker } from "./common.js?v=9";
 renderNavbar("round");
 
 const LOG_COL = "scan_log";
@@ -81,7 +81,7 @@ let fallbackByLot = {};    // 재고에 없는 LOT 의 품번/품명 보충용(�
 let allItems = [];         // 화면에 쓰는 LOT 목록 (미확인 + 스캔한 LOT)
 let links = [], linkOf = {}, outsideItems = [], pick = {};   // 대상 외 입력 -> 미확인 LOT 연결(lot_link) 관련
 
-DEPARTMENTS.forEach(d => { const o = document.createElement("option"); o.value = d; o.textContent = d; deptSelect.appendChild(o); });
+const deptPick = makeDeptPicker(deptSelect, DEPARTMENTS_W, () => render());   // 여러 부서 체크 + 대기 품목
 
 const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
 const signed = d => (d === null || d === undefined) ? "-" : (d > 0 ? "+" : d < 0 ? "−" : "") + fmt(Math.abs(d));
@@ -242,9 +242,9 @@ const VIEWS = {
 const ST_LABEL = { unchecked: "미확인", partial: "분할 진행", match: "일치", short: "부족", over: "초과", none: "전산수량 없음" };
 
 function filtered(){
-    const dept = deptSelect.value, q = qInput.value.trim().toLowerCase();
+    const q = qInput.value.trim().toLowerCase();
     return allItems.filter(e => {
-        if (dept && e.department !== dept) return false;
+        if (!deptPick.has(effDept(e))) return false;
         if (q && (e.lot_no + " " + e.item_no + " " + e.item_name).toLowerCase().indexOf(q) === -1) return false;
         return true;
     });
@@ -254,9 +254,9 @@ function filtered(){
 function myName(){ try { return (localStorage.getItem("lot_scanner_name") || "").trim(); } catch(e){ return ""; } }
 
 function filteredOutside(){
-    const dept = deptSelect.value, q = qInput.value.trim().toLowerCase();
+    const q = qInput.value.trim().toLowerCase();
     return outsideItems.filter(o => {
-        if (dept && o.department && o.department !== dept) return false;
+        if ((o.department || isWaitingItem(o)) && !deptPick.has(effDept(o))) return false;
         if (q && (o.lot_no + " " + o.item_no + " " + o.item_name).toLowerCase().indexOf(q) === -1) return false;
         return true;
     }).sort((a, b) => (a.link ? 1 : 0) - (b.link ? 1 : 0) || (a.at < b.at ? 1 : -1));
@@ -435,7 +435,6 @@ document.getElementById("exportBtn").onclick = () => {
 
 document.getElementById("refreshBtn").onclick = loadData;
 dateInput.addEventListener("change", loadData);
-deptSelect.addEventListener("change", render);
 qInput.addEventListener("input", render);
 
 async function initDates(selected){
