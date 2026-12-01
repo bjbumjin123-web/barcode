@@ -63,7 +63,7 @@ main{flex:1;display:grid;grid-template-columns:400px minmax(0,1fr);gap:24px;padd
 </div>
 
 <script type="module">
-import { sb, fetchAll, esc, roundDateKST, relDayText, loadStockForRound, stockInfoText, kstNow, isExcludedItem } from "./common.js?v=9";
+import { sb, fetchAll, esc, roundDateKST, relDayText, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING } from "./common.js?v=9";
 
 // monitor.html            : 전체 부서 순환 (모든 컴퓨터가 같은 시계 기준으로 같은 부서를 같은 순간에 보여줌)
 // monitor.html?dept=주조   : 해당 부서만 고정
@@ -118,7 +118,7 @@ function compute(){
         const a = agg[m.lot_no];
         if (!a){ s.pending.push(m); return; }
         const q = Number(m.qty), qty = isFinite(q) ? q : null;
-        if (qty !== null && qty > 0 && SPLIT_DEPTS.indexOf(dn) >= 0 && a.sum < qty && !a.linked){ s.partial++; s.pending.push(m); return; }
+        if (qty !== null && qty > 0 && SPLIT_DEPTS.indexOf(dn) >= 0 && a.sum < qty && !a.linked){ s.partial++; if (SPLIT_PENDING) s.pending.push(m); else s.done++; return; }
         s.done++;
         const stored = (a.latest.diff === null || a.latest.diff === undefined) ? null : Number(a.latest.diff);
         const diff = (qty !== null && (a.n > 1 || stored === null || a.linked)) ? a.sum - qty : stored;

@@ -33,6 +33,11 @@ const _normItem = s => (s === null || s === undefined ? "" : s.toString()).trim(
 const _excludeSet = new Set(EXCLUDE_ITEMS.map(_normItem));
 export const isExcludedItem = r => !!r && _excludeSet.has(_normItem(r.item_no));
 
+// ★ 1F·청우처럼 한 LOT 을 나눠 작업하는 부서에서, 입력한 합계가 전산수량에 못 미칠 때
+//   true  : 아직 미확인으로 본다(합계가 전산수량 이상이 될 때까지)
+//   false : 입력이 한 번이라도 있으면 확인됨으로 본다 ('분할 진행'은 참고용으로만 따로 보여줌)
+export const SPLIT_PENDING = false;
+
 // d.data() 형태로 읽을 수 있게 감싸는 도우미 (기존 코드 호환용)
 export const wrap = r => ({ id: r.id, data: () => r });
 
