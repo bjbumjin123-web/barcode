@@ -42,6 +42,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div class="toolbar">
 <select id="dateInput"></select>
 <select id="deptSelect"><option value="">전체 부서</option></select>
+<select id="runInput" title="비교할 재고 저장 시점"></select>
 <input type="text" id="qInput" placeholder="LOT/품번/품명" style="width:110px;">
 <button class="btn-export" id="refreshBtn">🔄 새로고침</button>
 <button class="btn-export" id="exportBtn">📥 다운로드</button>
@@ -61,6 +62,16 @@ const DEPARTMENTS = ["1F(가공생산)", "2F(검사/포장)", "미분류", "영�
 const SPLIT_DEPTS = ["1F(가공생산)", "청우"];
 
 const dateInput = document.getElementById("dateInput");
+const runInput = document.getElementById("runInput");   // 비교할 재고 저장 시점 (기본: 그날 첫 저장분 = 아침 재고)
+let runDate = "";
+function fillRuns(){
+    const runs = (stockInfo && stockInfo.runs) || [];
+    runInput.innerHTML = runs.length
+        ? runs.map((r, i) => `<option value="${esc(r.key)}">재고 ${esc(r.key.slice(5, 16))}${i === 0 ? " (첫 저장분)" : ""}</option>`).join("")
+        : '<option value="">재고 없음</option>';
+    if (stockInfo && stockInfo.runAt) runInput.value = stockInfo.runAt;
+    runDate = dateInput.value;
+}
 const deptSelect = document.getElementById("deptSelect");
 const qInput = document.getElementById("qInput");
 const summary = document.getElementById("summary");
@@ -93,7 +104,9 @@ async function loadData(){
     summary.textContent = "불러오는 중...";
     try {
         // 선택한 회차 날짜의 재고(그날 가장 최근 실행분)와 비교
-        stockInfo = await loadStockForRound(dateInput.value);
+        const want = (runDate === dateInput.value && runInput.value) ? runInput.value : "first";
+        stockInfo = await loadStockForRound(dateInput.value, want);
+        fillRuns();
         masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태" && !isExcludedItem(r));   // 제외 품목(common.js EXCLUDE_ITEMS)도 뺌
 
         const logSnap = await fetchAll(() => sb.from(LOG_COL).select("*").eq("scan_date", dateInput.value));
@@ -255,6 +268,7 @@ async function initDates(){
     catch(e){ console.error(e); fillDateSelect(dateInput, [], roundDateKST(), "entry"); }
 }
 dateInput.addEventListener("change", loadData);
+runInput.addEventListener("change", loadData);
 qInput.addEventListener("input", render);
 
 // 화면을 켜둔 채 방치해도 계속 조회가 나가지 않도록 유휴 5분이면 스캔 화면으로 이동

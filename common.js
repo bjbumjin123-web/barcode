@@ -219,18 +219,28 @@ function fillDayOptions(sel, ym, pick) {
 
 // 선택한 회차에 맞는 재고를 가져옴: 그 날짜(upload_date)의 재고 중 가장 최근 실행분.
 // 그 날짜 재고가 없으면 가장 가까운 이전 날짜 재고를 쓰고(exact=false), 아무것도 없으면 uploadDate=null (재고는 100일 지나면 삭제됨)
-export async function loadStockForRound(date) {
+export async function loadStockForRound(date, runPick = "last") {
+    // runPick: "last"(그날 마지막 저장분, 기본) / "first"(그날 첫 저장분 = 아침 재고) / 저장 시각 문자열(그 시각의 저장분)
     const { data: top, error } = await sb.from("stock").select("upload_date").lte("upload_date", date).order("upload_date", { ascending: false }).limit(1);
     if (error) throw error;
-    if (!top || !top.length) return { uploadDate: null, runAt: "", exact: false, rows: [], byLot: {} };
+    if (!top || !top.length) return { uploadDate: null, runAt: "", exact: false, rows: [], byLot: {}, runs: [] };
     const uploadDate = top[0].upload_date;
     const snap = await fetchAll(() => sb.from("stock").select("*").eq("upload_date", uploadDate));
     const key = r => r.run_at || r.uploaded_at || "";
     const byLot = {};   // LOT 별로 그날 가장 최근 실행값
     snap.forEach(d => { const r = d.data(), ex = byLot[r.lot_no]; if (!ex || key(r) > key(ex)) byLot[r.lot_no] = r; });
-    let runAt = ""; Object.values(byLot).forEach(r => { if (key(r) > runAt) runAt = key(r); });
-    const rows = runAt ? Object.values(byLot).filter(r => key(r) === runAt) : Object.values(byLot);   // 그날 마지막 실행분에 있는 LOT 만
-    return { uploadDate, runAt, exact: uploadDate === date, rows, byLot };
+    const cnt = {}; snap.forEach(d => { const k = key(d.data()); if (k) cnt[k] = (cnt[k] || 0) + 1; });
+    const runs = Object.keys(cnt).sort().map(k => ({ key: k, n: cnt[k] }));   // 그날 재고를 저장한 시각 목록(오래된 순)
+    let runAt = "";
+    if (runs.length){
+        if (runPick === "first") runAt = runs[0].key;
+        else if (runPick !== "last" && cnt[runPick]) runAt = runPick;
+        else runAt = runs[runs.length - 1].key;
+    }
+    let rows;
+    if (runAt){ const m = {}; snap.forEach(d => { const r = d.data(); if (key(r) === runAt) m[r.lot_no] = r; }); rows = Object.values(m); }
+    else rows = Object.values(byLot);
+    return { uploadDate, runAt, exact: uploadDate === date, rows, byLot, runs };
 }
 
 // 화면 위에 보여줄 '비교한 재고' 안내 문구 (⚠️ 로 시작하면 경고)

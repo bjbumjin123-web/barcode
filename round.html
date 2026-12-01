@@ -51,6 +51,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 <div class="toolbar">
 <select id="dateInput"></select>
 <select id="deptSelect"><option value="">전체 부서</option></select>
+<select id="runInput" title="비교할 재고 저장 시점"></select>
 <input type="text" id="qInput" placeholder="LOT/품번/품명" style="width:110px;">
 <button class="btn-export" id="refreshBtn">🔄 새로고침</button>
 <button class="btn-export" id="exportBtn">📥 다운로드</button>
@@ -68,6 +69,16 @@ const LOG_COL = "scan_log";
 const SPLIT_DEPTS = ["1F(가공생산)", "청우"];
 
 const dateInput = document.getElementById("dateInput");
+const runInput = document.getElementById("runInput");   // 비교할 재고 저장 시점 (기본: 그날 첫 저장분 = 아침 재고)
+let runDate = "";
+function fillRuns(){
+    const runs = (stockInfo && stockInfo.runs) || [];
+    runInput.innerHTML = runs.length
+        ? runs.map((r, i) => `<option value="${esc(r.key)}">재고 ${esc(r.key.slice(5, 16))}${i === 0 ? " (첫 저장분)" : ""}</option>`).join("")
+        : '<option value="">재고 없음</option>';
+    if (stockInfo && stockInfo.runAt) runInput.value = stockInfo.runAt;
+    runDate = dateInput.value;
+}
 const deptSelect = document.getElementById("deptSelect");
 const qInput = document.getElementById("qInput");
 const summary = document.getElementById("summary");
@@ -98,7 +109,9 @@ async function loadData(){
     summary.textContent = "불러오는 중...";
     try {
         // 선택한 회차 날짜의 재고(그날 가장 최근 실행분)와 비교 - 지난 날짜도 그날 재고 기준으로 계산됨
-        stockInfo = await loadStockForRound(dateInput.value);
+        const want = (runDate === dateInput.value && runInput.value) ? runInput.value : "first";
+        stockInfo = await loadStockForRound(dateInput.value, want);
+        fillRuns();
         // 실사불가 상태(CHK_TYPE) LOT 은 실사 대상에서 제외 (스캔 화면의 진행바/마감 대상과 동일 기준)
         masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태" && !isExcludedItem(r));   // 제외 품목(common.js EXCLUDE_ITEMS)도 뺌
 
@@ -435,6 +448,7 @@ document.getElementById("exportBtn").onclick = () => {
 
 document.getElementById("refreshBtn").onclick = loadData;
 dateInput.addEventListener("change", loadData);
+runInput.addEventListener("change", loadData);
 qInput.addEventListener("input", render);
 
 async function initDates(selected){

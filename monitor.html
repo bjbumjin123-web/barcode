@@ -87,7 +87,7 @@ function fit(){ const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage
 addEventListener("resize", fit); fit();
 
 // ===== 데이터 =====
-async function loadStock(){ date = roundDateKST(); stockInfo = await loadStockForRound(date); masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태" && !isExcludedItem(r)); }
+async function loadStock(){ date = roundDateKST(); stockInfo = await loadStockForRound(date, "first"); masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태" && !isExcludedItem(r)); }
 async function loadLogs(){
     date = roundDateKST();
     const snap = await fetchAll(() => sb.from("scan_log").select("*").eq("scan_date", date));
@@ -182,7 +182,7 @@ function renderHeader(){
     document.getElementById("roundInfo").textContent = `📅 실사 회차 ${date} (${relDayText(date)})`;
     const si = document.getElementById("stockInfo"), txt = stockInfoText(date, stockInfo);
     let stale = false;
-    if (stockInfo && stockInfo.runAt){ const h = (Date.now() - Date.parse(stockInfo.runAt.replace(" ", "T") + "+09:00")) / 3600000; stale = isFinite(h) && h > STOCK_STALE_HOURS; }
+    if (stockInfo && stockInfo.runAt){ const lastKey = (stockInfo.runs && stockInfo.runs.length) ? stockInfo.runs[stockInfo.runs.length - 1].key : stockInfo.runAt; const h = (Date.now() - Date.parse(lastKey.replace(" ", "T") + "+09:00")) / 3600000; stale = isFinite(h) && h > STOCK_STALE_HOURS; }
     si.className = (txt.indexOf("⚠️") === 0 || stale) ? "warn" : "";
     si.textContent = txt + (stale ? ` · ${STOCK_STALE_HOURS}시간 넘게 갱신 안 됨` : "");
 }
