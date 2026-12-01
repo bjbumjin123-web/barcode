@@ -79,7 +79,7 @@ const SPLIT_DEPTS = ["1F(가공생산)", "청우"];
 const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
 const splitName = n => { const m = /^(.+?)\((.+)\)$/.exec(n); return m ? [m[1], m[2]] : [n, ""]; };
 
-let date = roundDateKST(), stockInfo = null, masterRows = [], logs = [], stats = [], curName = "";
+let date = roundDateKST(), stockInfo = null, masterRows = [], logs = [], stats = [], curName = "", linkMap = {};
 
 // ===== 화면 크기에 맞춰 도화지 확대/축소 =====
 const stage = document.getElementById("stage");
@@ -92,10 +92,23 @@ async function loadLogs(){
     date = roundDateKST();
     const snap = await fetchAll(() => sb.from("scan_log").select("*").eq("scan_date", date));
     logs = []; snap.forEach(d => { const r = d.data(); if (r.actual_qty !== null && r.actual_qty !== undefined) logs.push(r); });
+    // 대상 외 입력 -> 미확인 LOT 연결 (실사현황에서 체크한 것)
+    linkMap = {};
+    try {
+        const { data, error } = await sb.from("lot_link").select("scan_lot,real_lot").eq("round_date", date);
+        if (error) throw error;
+        (data || []).forEach(k => { linkMap[k.scan_lot] = k.real_lot; });
+    } catch(e){ console.error("lot_link 조회 실패(연결 없이 계속)", e); }
 }
 function compute(){
+    const inMaster = {}; masterRows.forEach(m => { inMaster[m.lot_no] = true; });
     const agg = {};
-    logs.forEach(r => { const a = agg[r.lot_no] || (agg[r.lot_no] = { sum: 0, n: 0, latest: null }); a.sum += Number(r.actual_qty); a.n++; if (!a.latest || r.scanned_at > a.latest.scanned_at) a.latest = r; });
+    logs.forEach(r => {
+        const t = linkMap[r.lot_no], key = (t && inMaster[t] && !inMaster[r.lot_no]) ? t : r.lot_no;   // 연결된 대상 외 입력은 실제 LOT 으로 합산
+        const a = agg[key] || (agg[key] = { sum: 0, n: 0, latest: null, linked: false });
+        if (key !== r.lot_no) a.linked = true;
+        a.sum += Number(r.actual_qty); a.n++; if (!a.latest || r.scanned_at > a.latest.scanned_at) a.latest = r;
+    });
     const by = {}; DEPARTMENTS.forEach(d => { by[d] = { name: d, target: 0, done: 0, short: 0, over: 0, partial: 0, pending: [], recent: [] }; });
     const deptOfLot = {};
     masterRows.forEach(m => {
@@ -108,7 +121,7 @@ function compute(){
         if (qty !== null && qty > 0 && SPLIT_DEPTS.indexOf(dn) >= 0 && a.sum < qty){ s.partial++; s.pending.push(m); return; }
         s.done++;
         const stored = (a.latest.diff === null || a.latest.diff === undefined) ? null : Number(a.latest.diff);
-        const diff = (qty !== null && (a.n > 1 || stored === null)) ? a.sum - qty : stored;
+        const diff = (qty !== null && (a.n > 1 || stored === null || a.linked)) ? a.sum - qty : stored;
         if (diff !== null){ if (diff < 0) s.short++; else if (diff > 0) s.over++; }
     });
     // 최근 스캔: 부서별로 서로 다른 사람 최대 3명 (가장 최근 스캔 기준)
@@ -190,9 +203,11 @@ async function refresh(withStock){
     finally { busy = false; }
 }
 try {
-    sb.channel("monitor-scan-log").on("postgres_changes", { event: "*", schema: "public", table: "scan_log" }, () => {
-        if (debounce) clearTimeout(debounce); debounce = setTimeout(() => refresh(false), 2000);
-    }).subscribe(status => { rtState = status; showLive(); });
+    const onChange = () => { if (debounce) clearTimeout(debounce); debounce = setTimeout(() => refresh(false), 2000); };
+    sb.channel("monitor-scan-log")
+      .on("postgres_changes", { event: "*", schema: "public", table: "scan_log" }, onChange)
+      .on("postgres_changes", { event: "*", schema: "public", table: "lot_link" }, onChange)
+      .subscribe(status => { rtState = status; showLive(); });
 } catch(e){ console.error("Realtime 구독 실패", e); }
 setInterval(() => refresh(false), LOG_POLL_SEC * 1000);
 setInterval(() => refresh(true), STOCK_REFRESH_MIN * 60 * 1000);

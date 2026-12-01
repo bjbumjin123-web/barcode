@@ -39,6 +39,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 .d-short{color:#ff8a8a;font-weight:bold;} .d-over{color:#ffb84d;font-weight:bold;} .d-partial{color:#c792ea;font-weight:bold;} .d-ok{color:#00e676;}
 .diff-bad{color:#ff8a8a;font-weight:bold;}
 .dim{color:#888;font-size:11px;}
+input.lk{width:20px;height:20px;cursor:pointer;}
 </style>
 </head>
 <body>
@@ -59,7 +60,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div id="content"></div>
 
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText } from "./common.js?v=8";
+import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow } from "./common.js?v=8";
 renderNavbar("round");
 
 const LOG_COL = "scan_log";
@@ -78,6 +79,7 @@ let masterRows = [];       // 선택한 회차의 재고(그날 마지막 실행
 let dateLogs = [];         // 선택한 회차에 수량 입력까지 끝낸 스캔 기록
 let fallbackByLot = {};    // 재고에 없는 LOT 의 품번/품명 보충용(최근 10일 재고)
 let allItems = [];         // 화면에 쓰는 LOT 목록 (미확인 + 스캔한 LOT)
+let links = [], linkOf = {}, outsideItems = [], pick = {};   // 대상 외 입력 -> 미확인 LOT 연결(lot_link) 관련
 
 DEPARTMENTS.forEach(d => { const o = document.createElement("option"); o.value = d; o.textContent = d; deptSelect.appendChild(o); });
 
@@ -103,6 +105,13 @@ async function loadData(){
         const logSnap = await fetchAll(() => sb.from(LOG_COL).select("*").eq("scan_date", dateInput.value));
         dateLogs = [];
         logSnap.forEach(d => { const r = d.data(); if (r.actual_qty !== null && r.actual_qty !== undefined) dateLogs.push(r); });   // 수량 입력까지 끝낸 스캔만 '확인'
+
+        links = [];
+        try {
+            const { data, error } = await sb.from("lot_link").select("*").eq("round_date", dateInput.value);
+            if (error) throw error;
+            links = data || [];
+        } catch(e){ console.error("lot_link 조회 실패(연결 없이 계속)", e); }
 
         await loadFallback();
         allItems = computeAll();
@@ -144,11 +153,23 @@ function noteOf(L, inMaster){
 function computeAll(){
     const masterByLot = {};
     masterRows.forEach(r => { masterByLot[r.lot_no] = r; });
-    const agg = {};
+    // 스캔한 LOT 별 원본 합계
+    const raw = {};
     dateLogs.forEach(r => {
-        const a = agg[r.lot_no] || (agg[r.lot_no] = { sum: 0, n: 0, latest: null });
+        const a = raw[r.lot_no] || (raw[r.lot_no] = { sum: 0, n: 0, latest: null });
         a.sum += Number(r.actual_qty); a.n++;
         if (!a.latest || r.scanned_at > a.latest.scanned_at) a.latest = r;
+    });
+    // 대상 외 입력 -> 미확인 LOT 연결(lot_link): 연결된 스캔은 실제 LOT 의 입력으로 합산
+    linkOf = {};
+    links.forEach(k => { if (masterByLot[k.real_lot] && !masterByLot[k.scan_lot] && raw[k.scan_lot]) linkOf[k.scan_lot] = k; });
+    const agg = {};
+    Object.keys(raw).forEach(lot => {
+        const tgt = linkOf[lot] ? linkOf[lot].real_lot : lot, r = raw[lot];
+        const a = agg[tgt] || (agg[tgt] = { sum: 0, n: 0, latest: null, linked: [] });
+        a.sum += r.sum; a.n += r.n;
+        if (!a.latest || r.latest.scanned_at > a.latest.scanned_at) a.latest = r.latest;
+        if (linkOf[lot]) a.linked.push(lot);
     });
     const out = [];
     Object.keys(agg).forEach(lot => {
@@ -161,7 +182,7 @@ function computeAll(){
             lot_status: base.lot_status || "", lot_substatus: base.lot_substatus || "",
             unit: base.unit || L.stock_unit || "", warehouse: base.warehouse || L.stock_wh || "",
             cum: a.sum, n: a.n, by: L.scanned_by || "", scanDept: L.scan_dept || "", at: L.scanned_at || "",
-            note: noteOf(L, !!m), qty: null, diff: null, st: "", inMaster: !!m
+            note: a.linked.length ? "대상 외 LOT 연결: " + a.linked.join(", ") : noteOf(L, !!m), qty: null, diff: null, st: "", inMaster: !!m
         };
         if (m){
             const q = Number(m.qty);
@@ -169,8 +190,8 @@ function computeAll(){
             if (e.qty !== null && e.qty > 0 && SPLIT_DEPTS.indexOf(m.department) >= 0 && a.sum < e.qty){
                 e.st = "partial"; e.diff = a.sum - e.qty;
             } else {
-                // 한 번만 입력하고 저장된 차이가 있으면 그 값, 여러 번 입력했거나 저장된 차이가 없으면 누적 합계 - 현재 전산수량
-                e.diff = (e.qty !== null && (a.n > 1 || stored === null)) ? a.sum - e.qty : stored;
+                // 한 번만 입력하고 저장된 차이가 있으면 그 값, 여러 번 입력했거나 연결된 입력이 있거나 저장된 차이가 없으면 누적 합계 - 현재 전산수량
+                e.diff = (e.qty !== null && (a.n > 1 || stored === null || a.linked.length)) ? a.sum - e.qty : stored;
             }
         } else if (stored !== null){
             e.qty = a.sum - stored;      // 최신 재고에서 빠진 LOT: 저장돼 있던 차이로 스캔 당시 전산수량을 역산
@@ -191,6 +212,17 @@ function computeAll(){
             diff: null, st: "unchecked", inMaster: true
         });
     });
+    // 대상 외 입력(재고 대상에 없는 LOT 을 스캔한 기록) 목록
+    outsideItems = [];
+    Object.keys(raw).forEach(lot => {
+        if (masterByLot[lot]) return;
+        const r = raw[lot], L = r.latest, fb = fallbackByLot[lot] || {};
+        outsideItems.push({
+            lot_no: lot, department: fb.department || L.stock_dept || "", item_no: fb.item_no || L.stock_item_no || "",
+            item_name: fb.item_name || L.stock_item_name || "", unit: fb.unit || L.stock_unit || "",
+            sum: r.sum, n: r.n, by: L.scanned_by || "", at: L.scanned_at || "", link: linkOf[lot] || null
+        });
+    });
     return out;
 }
 
@@ -202,7 +234,8 @@ const VIEWS = {
     short:     { label: "부족",         cls: "c-short",     pick: e => e.st === "short",   sort: (a, b) => a.diff - b.diff },
     over:      { label: "초과",         cls: "c-over",      pick: e => e.st === "over",    sort: (a, b) => b.diff - a.diff },
     partial:   { label: "분할 진행",    cls: "c-partial",   pick: e => e.st === "partial", sort: (a, b) => a.diff - b.diff },
-    none:      { label: "전산수량 없음", cls: "c-none",      pick: e => e.st === "none",    sort: byAtDesc }
+    none:      { label: "전산수량 없음", cls: "c-none",      pick: e => e.st === "none",    sort: byAtDesc },
+    outside:   { label: "대상 외 입력", cls: "c-over",      pick: e => false,              sort: byAtDesc }
 };
 const ST_LABEL = { unchecked: "미확인", partial: "분할 진행", match: "일치", short: "부족", over: "초과", none: "전산수량 없음" };
 
@@ -215,15 +248,116 @@ function filtered(){
     });
 }
 
+// ===== 대상 외 입력: 같은 품번의 미확인 LOT 후보 + 체크박스로 연결 =====
+function myName(){ try { return (localStorage.getItem("lot_scanner_name") || "").trim(); } catch(e){ return ""; } }
+
+function filteredOutside(){
+    const dept = deptSelect.value, q = qInput.value.trim().toLowerCase();
+    return outsideItems.filter(o => {
+        if (dept && o.department && o.department !== dept) return false;
+        if (q && (o.lot_no + " " + o.item_no + " " + o.item_name).toLowerCase().indexOf(q) === -1) return false;
+        return true;
+    }).sort((a, b) => (a.link ? 1 : 0) - (b.link ? 1 : 0) || (a.at < b.at ? 1 : -1));
+}
+
+// 같은 품번이면서 아직 미확인(또는 분할 진행)인 LOT, 입력 수량과 전산수량이 비슷한 순서
+function candidatesFor(o){
+    if (!o.item_no) return [];
+    const taken = {};
+    Object.keys(linkOf).forEach(sc => { taken[linkOf[sc].real_lot] = sc; });
+    return allItems
+        .filter(e => e.inMaster && e.item_no === o.item_no && (taken[e.lot_no] ? taken[e.lot_no] === o.lot_no : (e.st === "unchecked" || e.st === "partial")))
+        .map(e => { const q = Number(e.qty); return { lot: e.lot_no, qty: isFinite(q) ? q : null, unit: e.unit || "" }; })
+        .sort((a, b) => Math.abs(o.sum - (a.qty === null ? 1e12 : a.qty)) - Math.abs(o.sum - (b.qty === null ? 1e12 : b.qty)));
+}
+
+function outsideHtml(outs){
+    if (!outs.length) return '<div class="empty">대상 외 입력이 없습니다.</div>';
+    let h = '<div class="scroll-wrap"><table><thead><tr><th>체크</th><th>확인시각</th><th>확인자</th><th>스캔한 LOT</th><th>품번</th><th>품명</th><th>입력수량</th><th>연결할 LOT (같은 품번)</th><th>차이</th><th>상태</th></tr></thead><tbody>';
+    outs.forEach(o => {
+        const cands = candidatesFor(o);
+        const real = o.link ? o.link.real_lot : (pick[o.lot_no] && cands.some(c => c.lot === pick[o.lot_no]) ? pick[o.lot_no] : (cands[0] ? cands[0].lot : ""));
+        const c = cands.find(x => x.lot === real);
+        const diff = c && c.qty !== null ? o.sum - c.qty : null;
+        const pct = diff !== null && c.qty > 0 ? Math.abs(diff) / c.qty : null;
+        let status, scls = "";
+        if (o.link){ status = "연결됨 · " + (o.link.linked_by || "-") + " " + (o.link.linked_at || "").slice(5, 16); scls = "c-checked"; }
+        else if (!cands.length) status = o.item_no ? "후보 없음" : "품번 없음";
+        else if (pct !== null && pct > 0.1){ status = "차이 큼 (체크 시 확인창)"; scls = "d-over"; }
+        else status = "체크하면 연결";
+        const sel = cands.length
+            ? `<select class="lkpick" data-lot="${esc(o.lot_no)}">` + cands.map(x => `<option value="${esc(x.lot)}"${x.lot === real ? " selected" : ""}>${esc(x.lot)} (${fmt(x.qty)} ${esc(x.unit)})</option>`).join("") + "</select>"
+            : "-";
+        h += `<tr><td><input type="checkbox" class="lk" data-lot="${esc(o.lot_no)}"${o.link ? " checked" : ""}${cands.length ? "" : " disabled"}></td>` +
+            `<td>${esc((o.at || "").slice(5, 16))}</td><td>${esc(o.by || "-")}</td><td>${esc(o.lot_no)}</td><td>${esc(o.item_no || "-")}</td><td>${esc(o.item_name || "-")}</td>` +
+            `<td>${fmt(o.sum)}${o.n > 1 ? ' <span class="dim">(합계)</span>' : ""}</td><td>${sel}</td>` +
+            `<td class="${diff !== null && diff !== 0 ? "d-over" : ""}">${diff === null ? "-" : signed(diff) + (pct !== null ? ' <span class="dim">(' + (pct * 100).toFixed(1) + "%)</span>" : "")}</td>` +
+            `<td class="${scls}">${esc(status)}</td></tr>`;
+    });
+    return h + '</tbody></table></div><div class="master-note">재고에 없는 LOT 을 스캔한 기록입니다. 현장 종이가 잘못 붙어 있었다면, 같은 품번의 미확인 LOT 을 골라 체크하세요. 그 LOT 이 확인됨으로 계산되고 진행률이 올라갑니다. 체크를 풀면 원래대로 돌아갑니다.</div>';
+}
+
+async function saveLink(lot, real){
+    const row = { round_date: dateInput.value, scan_lot: lot, real_lot: real, linked_by: myName(), linked_at: kstNow() };
+    const { error } = await sb.from("lot_link").upsert(row, { onConflict: "round_date,scan_lot" });
+    if (error) throw error;
+    links = links.filter(k => k.scan_lot !== lot).concat([row]);
+}
+async function removeLink(lot){
+    const { error } = await sb.from("lot_link").delete().eq("round_date", dateInput.value).eq("scan_lot", lot);
+    if (error) throw error;
+    links = links.filter(k => k.scan_lot !== lot);
+}
+function bigGapOk(o, c){
+    if (!c || c.qty === null || !(c.qty > 0)) return true;
+    if (Math.abs(o.sum - c.qty) / c.qty <= 0.1) return true;
+    return confirm(`수량 차이가 큽니다 (입력 ${fmt(o.sum)} / 전산 ${fmt(c.qty)}).\n그래도 ${o.lot_no} 을(를) ${c.lot} 에 연결할까요?`);
+}
+async function onLinkToggle(lot, on, cb){
+    const o = outsideItems.find(x => x.lot_no === lot); if (!o) return;
+    const cands = candidatesFor(o);
+    try {
+        if (on){
+            const real = pick[lot] && cands.some(c => c.lot === pick[lot]) ? pick[lot] : (cands[0] && cands[0].lot);
+            if (!real){ cb.checked = false; return; }
+            if (!bigGapOk(o, cands.find(c => c.lot === real))){ cb.checked = false; return; }
+            await saveLink(lot, real);
+        } else {
+            await removeLink(lot);
+        }
+    } catch(e){
+        console.error(e);
+        alert("저장하지 못했습니다. 네트워크 또는 Supabase 설정(lot_link 테이블)을 확인하세요.");
+        cb.checked = !on; return;
+    }
+    allItems = computeAll(); render();
+}
+async function onPick(lot, real){
+    pick[lot] = real;
+    const o = outsideItems.find(x => x.lot_no === lot);
+    if (o && o.link){      // 이미 연결된 상태에서 후보를 바꾸면 새 LOT 으로 다시 연결
+        const c = candidatesFor(o).find(x => x.lot === real);
+        if (!bigGapOk(o, c)){ render(); return; }
+        try { await saveLink(lot, real); allItems = computeAll(); }
+        catch(e){ console.error(e); alert("저장하지 못했습니다."); }
+    }
+    render();
+}
+function bindOutside(){
+    document.querySelectorAll("input.lk").forEach(cb => { cb.onchange = () => onLinkToggle(cb.dataset.lot, cb.checked, cb); });
+    document.querySelectorAll("select.lkpick").forEach(sel => { sel.onchange = () => onPick(sel.dataset.lot, sel.value); });
+}
+
 function render(){
     const hasStock = !!(stockInfo && stockInfo.uploadDate);
     const all = filtered();
+    const outs = filteredOutside();
     const list = {};
     Object.keys(VIEWS).forEach(k => { list[k] = all.filter(VIEWS[k].pick); });
 
     // 재고가 없는 날은 미확인/확인됨을 계산할 수 없으므로 결과별 목록(부족)부터 보여줌
     let view = currentView;
-    if (!hasStock && (view === "unchecked" || view === "checked")) view = "short";
+    if (!hasStock && (view === "unchecked" || view === "checked" || view === "outside")) view = "short";
 
     const unchecked = list.unchecked.length, checked = list.checked.length, total = unchecked + checked;
     const percent = total > 0 ? Math.round(checked / total * 100) : 0;
@@ -236,17 +370,20 @@ function render(){
 
     let s = `<div class="round-info"><div>📅 <b>실사 회차 ${esc(dateInput.value)}</b> (${esc(relDayText(dateInput.value))}) · 입력 <b>${dateLogs.length}</b>건 · LOT <b>${lots}</b>개${last ? " · 마지막 입력 " + esc(last.slice(5, 16)) : ""}</div>` +
         `<div class="${st.indexOf("⚠️") === 0 ? "warn" : ""}">${esc(st)}</div></div>`;
-    s += `<div class="chips">${chip("unchecked", hasStock ? unchecked : null)}${chip("checked", hasStock ? checked : null)}</div>`;
+    s += `<div class="chips">${chip("unchecked", hasStock ? unchecked : null)}${chip("checked", hasStock ? checked : null)}${chip("outside", hasStock ? outs.length : null)}</div>`;
     s += `<div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${hasStock ? percent : 0}%;"></div></div>`;
-    s += `<div class="percent-label">${hasStock ? `확인 ${checked} / ${total}건 · ${percent}%` : "재고가 없어 진행률을 계산할 수 없습니다"}</div>`;
+    const outUnlinked = outs.filter(o => !o.link).length;
+    s += `<div class="percent-label">${hasStock ? `확인 ${checked} / ${total}건 · ${percent}%${outUnlinked ? ` · 대상 외 입력 ${outUnlinked}건 미연결` : ""}` : "재고가 없어 진행률을 계산할 수 없습니다"}</div>`;
     s += `<div class="chips">${["match", "short", "over", "partial", "none"].map(k => chip(k, list[k].length)).join("")}</div>`;
     s += `<div class="master-note">1F·청우는 같은 LOT 을 나눠 입력한 수량을 합산하고, 누적이 전산수량 이상일 때 확인 완료로 봅니다. 분할 진행은 미확인에 포함됩니다.</div>`;
-    if (hasStock && outOfStock > 0) s += `<div class="master-note">※ 재고에 없는 LOT ${outOfStock}건은 일치/부족/초과에는 포함되지만 확인됨(진행률)에서는 제외됩니다.</div>`;
+    if (hasStock && outUnlinked > 0) s += `<div class="master-note">※ 재고에 없는 LOT ${outUnlinked}건은 확인됨(진행률)에서 제외됩니다. '대상 외 입력' 탭에서 같은 품번의 미확인 LOT 과 연결하면 확인됨으로 계산됩니다.</div>`;
     summary.innerHTML = s;
 
-    const rows = list[view].slice().sort(VIEWS[view].sort);
+    const rows = view === "outside" ? [] : list[view].slice().sort(VIEWS[view].sort);
     let html = "";
-    if (!rows.length){
+    if (view === "outside"){
+        html = outsideHtml(outs);
+    } else if (!rows.length){
         html = `<div class="empty">${view === "unchecked" ? "🎉 이 날짜 기준으로 미확인 LOT이 없습니다." : "해당하는 LOT이 없습니다."}</div>`;
     } else if (view === "unchecked"){
         html = '<div class="scroll-wrap"><table><thead><tr><th>#</th><th>LOT NO</th><th>부서</th><th>품번</th><th>품명</th><th>LOT상태</th><th>수량</th><th>누적 확인</th><th>창고</th></tr></thead><tbody>';
@@ -270,6 +407,7 @@ function render(){
         if (view === "none") html += '<div class="master-note">재고에도 없고 스캔 당시 전산수량 기록도 없는 LOT입니다. LOT 번호 오인식이나 재고 미반영을 확인하세요.</div>';
     }
     content.innerHTML = html;
+    bindOutside();
     document.querySelectorAll(".chip").forEach(c => { c.onclick = () => { currentView = c.dataset.view; render(); }; });
 }
 
@@ -288,6 +426,8 @@ document.getElementById("exportBtn").onclick = () => {
         const items = all.filter(VIEWS[k].pick).sort(VIEWS[k].sort);
         if (items.length) sheet(VIEWS[k].label, items);
     });
+    const outs = filteredOutside();
+    if (outs.length) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["#", "스캔한 LOT", "품번", "품명", "입력수량", "연결 LOT", "연결한 사람", "확인시각"]].concat(outs.map((o, i) => [i + 1, o.lot_no, o.item_no, o.item_name, o.sum, o.link ? o.link.real_lot : "", o.link ? o.link.linked_by : "", o.at]))), "대상 외 입력");
     XLSX.writeFile(wb, `실사현황_${dateInput.value}.xlsx`);
 };
 

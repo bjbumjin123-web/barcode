@@ -71,6 +71,7 @@ let stockInfo = null;
 let masterRows = [];       // 최신 재고(최근 실행분)
 let dateLogs = [];         // 선택한 회차 날짜의 수량 입력 기록
 let fallbackByLot = {};    // 최신 재고에 없는 LOT 의 품번/품명 보충용(최근 10일 재고)
+let linkMap = {};          // 대상 외 입력 -> 미확인 LOT 연결(lot_link): 스캔한 LOT -> 실제 LOT
 
 DEPARTMENTS.forEach(d => { const o = document.createElement("option"); o.value = d; o.textContent = d; deptSelect.appendChild(o); });
 
@@ -98,6 +99,14 @@ async function loadData(){
         const logSnap = await fetchAll(() => sb.from(LOG_COL).select("*").eq("scan_date", dateInput.value));
         dateLogs = [];
         logSnap.forEach(d => { const r = d.data(); if (r.actual_qty !== null && r.actual_qty !== undefined) dateLogs.push(r); });   // 수량 입력까지 끝낸 스캔만
+
+
+        linkMap = {};
+        try {
+            const { data, error } = await sb.from("lot_link").select("scan_lot,real_lot").eq("round_date", dateInput.value);
+            if (error) throw error;
+            (data || []).forEach(k => { linkMap[k.scan_lot] = k.real_lot; });
+        } catch(e){ console.error("lot_link 조회 실패(연결 없이 계속)", e); }
 
         await loadFallback();
         render();
@@ -138,7 +147,10 @@ function computeEntries(){
     masterRows.forEach(r => { masterByLot[r.lot_no] = r; });
     const agg = {};
     dateLogs.forEach(r => {
-        const a = agg[r.lot_no] || (agg[r.lot_no] = { sum: 0, n: 0, latest: null });
+        // 연결된 대상 외 입력은 실제 LOT 의 입력으로 합산
+        const t = linkMap[r.lot_no], key = (t && masterByLot[t] && !masterByLot[r.lot_no]) ? t : r.lot_no;
+        const a = agg[key] || (agg[key] = { sum: 0, n: 0, latest: null, linked: false });
+        if (key !== r.lot_no) a.linked = true;
         a.sum += Number(r.actual_qty); a.n++;
         if (!a.latest || r.scanned_at > a.latest.scanned_at) a.latest = r;
     });
@@ -150,7 +162,7 @@ function computeEntries(){
         const e = {
             lot_no: lot, department: base.department || L.stock_dept || "", item_no: base.item_no || L.stock_item_no || "",
             item_name: base.item_name || L.stock_item_name || "", unit: base.unit || L.stock_unit || "", warehouse: base.warehouse || L.stock_wh || "",
-            cum: a.sum, n: a.n, by: L.scanned_by || "", at: L.scanned_at || "", note: noteOf(L, !!m), qty: null, diff: null, cat: ""
+            cum: a.sum, n: a.n, by: L.scanned_by || "", at: L.scanned_at || "", note: a.linked ? "대상 외 LOT 연결" : noteOf(L, !!m), qty: null, diff: null, cat: ""
         };
         if (m){
             const q = Number(m.qty);
@@ -159,7 +171,7 @@ function computeEntries(){
                 e.cat = "partial"; e.diff = a.sum - e.qty;
             } else {
                 // 한 번만 입력하고 저장된 차이가 있으면 그 값, 여러 번 입력했거나 저장된 차이가 없으면 누적 합계 - 현재 전산수량
-                e.diff = (e.qty !== null && (a.n > 1 || stored === null)) ? a.sum - e.qty : stored;
+                e.diff = (e.qty !== null && (a.n > 1 || stored === null || a.linked)) ? a.sum - e.qty : stored;
             }
         } else if (stored !== null){
             e.qty = a.sum - stored;      // 최신 재고에서 빠진 LOT: 저장돼 있던 차이로 스캔 당시 전산수량을 역산
