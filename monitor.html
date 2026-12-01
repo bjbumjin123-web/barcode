@@ -63,7 +63,7 @@ main{flex:1;display:grid;grid-template-columns:400px minmax(0,1fr);gap:24px;padd
 </div>
 
 <script type="module">
-import { sb, fetchAll, esc, roundDateKST, relDayText, loadStockForRound, stockInfoText, kstNow } from "./common.js?v=8";
+import { sb, fetchAll, esc, roundDateKST, relDayText, loadStockForRound, stockInfoText, kstNow, isExcludedItem } from "./common.js?v=9";
 
 // monitor.html            : 전체 부서 순환 (모든 컴퓨터가 같은 시계 기준으로 같은 부서를 같은 순간에 보여줌)
 // monitor.html?dept=주조   : 해당 부서만 고정
@@ -87,7 +87,7 @@ function fit(){ const s = Math.min(innerWidth / 1920, innerHeight / 1080); stage
 addEventListener("resize", fit); fit();
 
 // ===== 데이터 =====
-async function loadStock(){ date = roundDateKST(); stockInfo = await loadStockForRound(date); masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태"); }
+async function loadStock(){ date = roundDateKST(); stockInfo = await loadStockForRound(date); masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태" && !isExcludedItem(r)); }
 async function loadLogs(){
     date = roundDateKST();
     const snap = await fetchAll(() => sb.from("scan_log").select("*").eq("scan_date", date));

@@ -26,6 +26,13 @@ export function renderNavbar(currentId, selector = ".navbar") {
 
 export const DEPARTMENTS = ["1F(가공생산)", "2F(검사/포장)", "미분류", "영업", "외주", "자재", "주조", "청우"];
 
+// ★ 실사에서 제외할 품목 (품번으로 비교) - 여기만 고치면 실사현황/차이조회/모니터에 모두 반영됩니다.
+//   품번 끝의 쉼표·공백, 대소문자 차이는 무시합니다. (예: "ALDC12.1" 과 "ALDC12.1," 은 같은 품번으로 봄)
+export const EXCLUDE_ITEMS = ["ALDC12.1"];   // INGOT
+const _normItem = s => (s === null || s === undefined ? "" : s.toString()).trim().replace(/[,\s]+$/, "").toUpperCase();
+const _excludeSet = new Set(EXCLUDE_ITEMS.map(_normItem));
+export const isExcludedItem = r => !!r && _excludeSet.has(_normItem(r.item_no));
+
 // d.data() 형태로 읽을 수 있게 감싸는 도우미 (기존 코드 호환용)
 export const wrap = r => ({ id: r.id, data: () => r });
 

@@ -60,7 +60,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 <div id="content"></div>
 
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow } from "./common.js?v=8";
+import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem } from "./common.js?v=9";
 renderNavbar("round");
 
 const LOG_COL = "scan_log";
@@ -100,7 +100,7 @@ async function loadData(){
         // 선택한 회차 날짜의 재고(그날 가장 최근 실행분)와 비교 - 지난 날짜도 그날 재고 기준으로 계산됨
         stockInfo = await loadStockForRound(dateInput.value);
         // 실사불가 상태(CHK_TYPE) LOT 은 실사 대상에서 제외 (스캔 화면의 진행바/마감 대상과 동일 기준)
-        masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태");
+        masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태" && !isExcludedItem(r));   // 제외 품목(common.js EXCLUDE_ITEMS)도 뺌
 
         const logSnap = await fetchAll(() => sb.from(LOG_COL).select("*").eq("scan_date", dateInput.value));
         dateLogs = [];
@@ -201,6 +201,7 @@ function computeAll(){
             if (e.diff === null) e.st = "none";
             else e.st = e.diff < 0 ? "short" : (e.diff > 0 ? "over" : "match");
         }
+        if (!m && isExcludedItem(e)) return;      // 제외 품목을 스캔한 기록은 숨김
         out.push(e);
     });
     masterRows.forEach(r => {
@@ -217,6 +218,7 @@ function computeAll(){
     Object.keys(raw).forEach(lot => {
         if (masterByLot[lot]) return;
         const r = raw[lot], L = r.latest, fb = fallbackByLot[lot] || {};
+        if (isExcludedItem({ item_no: fb.item_no || L.stock_item_no || "" })) return;
         outsideItems.push({
             lot_no: lot, department: fb.department || L.stock_dept || "", item_no: fb.item_no || L.stock_item_no || "",
             item_name: fb.item_name || L.stock_item_name || "", unit: fb.unit || L.stock_unit || "",

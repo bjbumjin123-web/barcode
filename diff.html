@@ -51,7 +51,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div id="content"><div class="empty">불러오는 중...</div></div>
 
 <script type="module">
-import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText } from "./common.js?v=8";
+import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, isExcludedItem } from "./common.js?v=9";
 renderNavbar("diff");
 
 const STOCK_COL = "stock";
@@ -94,7 +94,7 @@ async function loadData(){
     try {
         // 선택한 회차 날짜의 재고(그날 가장 최근 실행분)와 비교
         stockInfo = await loadStockForRound(dateInput.value);
-        masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태");
+        masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태" && !isExcludedItem(r));   // 제외 품목(common.js EXCLUDE_ITEMS)도 뺌
 
         const logSnap = await fetchAll(() => sb.from(LOG_COL).select("*").eq("scan_date", dateInput.value));
         dateLogs = [];
@@ -164,6 +164,7 @@ function computeEntries(){
             item_name: base.item_name || L.stock_item_name || "", unit: base.unit || L.stock_unit || "", warehouse: base.warehouse || L.stock_wh || "",
             cum: a.sum, n: a.n, by: L.scanned_by || "", at: L.scanned_at || "", note: a.linked ? "대상 외 LOT 연결" : noteOf(L, !!m), qty: null, diff: null, cat: ""
         };
+        if (!m && isExcludedItem(e)) return;      // 제외 품목을 스캔한 기록은 숨김
         if (m){
             const q = Number(m.qty);
             e.qty = isFinite(q) ? q : null;
