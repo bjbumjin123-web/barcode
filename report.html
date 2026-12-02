@@ -197,7 +197,8 @@ async function loadRoundStats(dateStr) {
         else if (st === "partial") { g.partial++; out.partial++; }
         else { g.unchecked++; out.unchecked++; const sk = statusText(m); out.statusCounts[sk] = (out.statusCounts[sk] || 0) + 1; const sbd = out.statusByDept[key] || (out.statusByDept[key] = {}); sbd[sk] = (sbd[sk] || 0) + 1; }
         const ch = qtyChanges.get(m.lot_no);
-        if (ch && (ch.disappeared || ch.nextQty === 0)) {
+        // 사라짐은 미확인 LOT만 기준으로 센다 (확인된 LOT이 다음 날 사라지는 것은 정상 이동/출고로 본다).
+        if (st === "unchecked" && ch && (ch.disappeared || ch.nextQty === 0)) {
             g.gone++;
             out.gone.push({ lot_no: m.lot_no, dept: key, item_no: m.item_no || "", item_name: m.item_name || "", qty: m.qty, status: statusText(m), reason: ch.disappeared ? "사라짐" : "수량 0", nextStatus: ch.nextStatus || "" });
         }
@@ -210,6 +211,7 @@ const rptSum = (st, selected) => {
     selected.forEach(k => { const g = st.depts[k]; if (g) { s.total += g.total; s.done += g.done; s.unchecked += g.unchecked; s.partial += g.partial; s.gone += g.gone; } });
     return s;
 };
+const rptDone = g => (g.done || 0) + (g.partial || 0); // 완료 = 그날 한 번이라도 인식한 LOT (분할 진행 포함)
 const rptGoneOf = (st, selected) => st.gone.filter(g => selected.has(g.dept));
 const rptStatusCounts = (st, selected) => {
     const m = {};
@@ -218,7 +220,8 @@ const rptStatusCounts = (st, selected) => {
 };
 // 미확인 부서별 한 줄 요약: 상태 건수 상위 1·2·3위를 "상태 N건"으로 나열한다.
 const rptTop3 = counts => Object.keys(counts || {}).sort((a, b) => (counts[b] || 0) - (counts[a] || 0)).slice(0, 3).map(k => `${k} ${counts[k]}건`);
-const rptTop3Cell = (n, counts) => n > 0 ? `${fmt(n)}건 · ` + (rptTop3(counts).join(" · ") || "-") : "-";
+const rptTop3Ranked = counts => rptTop3(counts).map((x, i) => `${i + 1}위 ${x}`);
+const rptTop3Cell = (n, counts) => n > 0 ? `${fmt(n)}건<br>${rptTop3Ranked(counts).join("<br>") || "-"}` : "-";
 
 // 그래프: 부서별 완료율 막대 2개(날짜 1 파랑 / 날짜 2 주황) + 상태별 건수 막대 2개
 const rptBarPair = (label, v1, w1, t1, v2, w2, t2) =>
@@ -230,33 +233,33 @@ function buildReportView(d1, d2, selected) {
     const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
-    const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
+    const p1 = rptPct(s1.done + s1.partial, s1.total), p2 = rptPct(s2.done + s2.partial, s2.total);
     const dpp = Math.round((p2 - p1) * 10) / 10;
     const g1 = rptGoneOf(d1, selected), g2 = rptGoneOf(d2, selected);
     let h = `<div class="rpt-wrap"><h2 class="rpt-title">재고조사 비교 보고서</h2>` +
         `<div class="rpt-meta">날짜 1: <b>${esc(d1.date)}</b>${d1.hasStock ? "" : " (재고 없음)"} · 날짜 2: <b>${esc(d2.date)}</b>${d2.hasStock ? "" : " (재고 없음)"} · 부서: ${esc(sel.length ? sel.join(", ") : "(선택 없음)")} · 작성: ${esc(kstNow())} (KST)</div>` +
-        `<div class="rpt-lead">전체 조사 완료율: 날짜 1 <b>${p1}%</b> (${fmt(s1.done)} / ${fmt(s1.total)}건) · 날짜 2 <b>${p2}%</b> (${fmt(s2.done)} / ${fmt(s2.total)}건) → <b>${dpp >= 0 ? "+" : ""}${dpp}%p</b>. 미확인 ${fmt(s1.unchecked)}건 → ${fmt(s2.unchecked)}건, 분할 진행 ${fmt(s1.partial)}건 → ${fmt(s2.partial)}건.</div>` +
+        `<div class="rpt-lead">전체 조사 완료율: 날짜 1 <b>${p1}%</b> (${fmt(s1.done + s1.partial)} / ${fmt(s1.total)}건) · 날짜 2 <b>${p2}%</b> (${fmt(s2.done + s2.partial)} / ${fmt(s2.total)}건) → <b>${dpp >= 0 ? "+" : ""}${dpp}%p</b>. 미확인 ${fmt(s1.unchecked)}건 → ${fmt(s2.unchecked)}건, 분할 진행 ${fmt(s1.partial)}건 → ${fmt(s2.partial)}건.</div>` +
         `<div class="rpt-legend"><span><i class="rpt-dot" style="background:#4fc3ff;"></i> 날짜 1 (${esc(d1.date)})</span> <span><i class="rpt-dot" style="background:#ffb84d;"></i> 날짜 2 (${esc(d2.date)})</span></div>`;
     h += `<div class="rpt-sec">부서별 조사 완료율 (그래프)</div>`;
     const deptKeys = sel.filter(k => d1.depts[k] || d2.depts[k]).sort((a, b) => ((d1.depts[b] || d2.depts[b] || {}).total || 0) - ((d1.depts[a] || d2.depts[a] || {}).total || 0));
     if (!deptKeys.length) h += `<div class="rpt-empty">선택한 부서의 데이터가 없습니다.</div>`;
     deptKeys.forEach(k => {
         const a = d1.depts[k] || { total: 0, done: 0 }, b = d2.depts[k] || { total: 0, done: 0 };
-        h += rptBarPair(k, 0, rptPct(a.done, a.total), rptPct(a.done, a.total) + "%", 0, rptPct(b.done, b.total), rptPct(b.done, b.total) + "%");
+        h += rptBarPair(k, 0, rptPct(rptDone(a), a.total), rptPct(rptDone(a), a.total) + "%", 0, rptPct(rptDone(b), b.total), rptPct(rptDone(b), b.total) + "%");
     });
     h += `<div class="rpt-sec">부서별 비교 (표)</div><table class="rpt-table"><thead><tr><th>부서</th><th>날짜 1 완료 / 전체</th><th>날짜 2 완료 / 전체</th><th>증감</th><th>미확인 1 → 2</th><th>사라짐 1 → 2</th></tr></thead><tbody>`;
     deptKeys.forEach(k => {
         const a = d1.depts[k] || { total: 0, done: 0, unchecked: 0, gone: 0 }, b = d2.depts[k] || { total: 0, done: 0, unchecked: 0, gone: 0 };
-        const pa = rptPct(a.done, a.total), pb = rptPct(b.done, b.total), dp = Math.round((pb - pa) * 10) / 10;
-        h += `<tr><td>${esc(k)}</td><td>${fmt(a.done)} / ${fmt(a.total)}건 (${pa}%)</td><td>${fmt(b.done)} / ${fmt(b.total)}건 (${pb}%)</td><td>${dp >= 0 ? "+" : ""}${dp}%p</td><td>${fmt(a.unchecked)} → ${fmt(b.unchecked)}건</td><td>${fmt(a.gone)} → ${fmt(b.gone)}건</td></tr>`;
+        const pa = rptPct(rptDone(a), a.total), pb = rptPct(rptDone(b), b.total), dp = Math.round((pb - pa) * 10) / 10;
+        h += `<tr><td>${esc(k)}</td><td>${fmt(rptDone(a))} / ${fmt(a.total)}건 (${pa}%)</td><td>${fmt(rptDone(b))} / ${fmt(b.total)}건 (${pb}%)</td><td>${dp >= 0 ? "+" : ""}${dp}%p</td><td>${fmt(a.unchecked)} → ${fmt(b.unchecked)}건</td><td>${fmt(a.gone)} → ${fmt(b.gone)}건</td></tr>`;
     });
-    h += `<tr class="rpt-total"><td>합계</td><td>${fmt(s1.done)} / ${fmt(s1.total)}건 (${p1}%)</td><td>${fmt(s2.done)} / ${fmt(s2.total)}건 (${p2}%)</td><td>${dpp >= 0 ? "+" : ""}${dpp}%p</td><td>${fmt(s1.unchecked)} → ${fmt(s2.unchecked)}건</td><td>${fmt(s1.gone)} → ${fmt(s2.gone)}건</td></tr></tbody></table>`;
-    h += `<div class="rpt-sec">다음 날 수량이 사라진 LOT (각 날짜의 다음 날 재고 기준)</div>`;
+    h += `<tr class="rpt-total"><td>합계</td><td>${fmt(s1.done + s1.partial)} / ${fmt(s1.total)}건 (${p1}%)</td><td>${fmt(s2.done + s2.partial)} / ${fmt(s2.total)}건 (${p2}%)</td><td>${dpp >= 0 ? "+" : ""}${dpp}%p</td><td>${fmt(s1.unchecked)} → ${fmt(s2.unchecked)}건</td><td>${fmt(s1.gone)} → ${fmt(s2.gone)}건</td></tr></tbody></table>`;
+    h += `<div class="rpt-sec">다음 날 수량이 사라진 LOT (미확인 LOT 기준 · 각 날짜의 다음 날 재고 기준)</div>`;
     if (!d1.hasNext && !d2.hasNext) h += `<div class="rpt-empty">두 날짜 모두 다음 날 재고가 없어 사라짐 비교를 할 수 없습니다.</div>`;
     else {
         const maxGone = Math.max(g1.length, g2.length, 1);
         h += rptBarPair("사라진 LOT", 0, g1.length / maxGone * 100, g1.length + "건", 0, g2.length / maxGone * 100, g2.length + "건");
-        h += `<div class="rpt-note">날짜 1: ${g1.length}건 (목록에서 사라짐 ${g1.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g1.filter(x => x.reason === "수량 0").length}건) · 날짜 2: ${g2.length}건 (사라짐 ${g2.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g2.filter(x => x.reason === "수량 0").length}건). '사라짐'은 다음 날 재고 목록에 없다는 뜻이며, 전산 삭제 여부는 따로 확인해야 합니다. 사라진 LOT 목록은 엑셀에서 볼 수 있습니다.</div>`;
+        h += `<div class="rpt-note">미확인 LOT 중 날짜 1: ${g1.length}건 (목록에서 사라짐 ${g1.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g1.filter(x => x.reason === "수량 0").length}건) · 날짜 2: ${g2.length}건 (사라짐 ${g2.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g2.filter(x => x.reason === "수량 0").length}건). '사라짐'은 다음 날 재고 목록에 없다는 뜻이며, 전산 삭제 여부는 따로 확인해야 합니다. 사라진 LOT 목록은 엑셀에서 볼 수 있습니다.</div>`;
     }
     const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
     const stTop = stKeys.slice(0, 8);
@@ -281,7 +284,7 @@ function buildReportView(d1, d2, selected) {
         h += `<tr><td>${esc(k)}</td><td>${rptTop3Cell(a.unchecked, ca)}</td><td>${rptTop3Cell(b.unchecked, cb)}</td></tr>`;
     });
     h += `</tbody></table>`;
-    h += `<div class="rpt-foot">※ 과거 재고 스냅샷은 수정하지 않고 조회만으로 비교했습니다. 분할 진행(1F·청우 누적 미달)은 조사 완료에 포함하지 않았습니다.</div></div>`;
+    h += `<div class="rpt-foot">※ 과거 재고 스냅샷은 수정하지 않고 조회만으로 비교했습니다. 분할 진행(1F·청우 누적 미달)은 조사 완료에 포함했습니다. 완료는 그날 한 번이라도 인식한 LOT입니다.</div></div>`;
     return h;
 }
 
@@ -289,19 +292,19 @@ function buildReportPlainText(d1, d2, selected) {
     const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
-    const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
+    const p1 = rptPct(s1.done + s1.partial, s1.total), p2 = rptPct(s2.done + s2.partial, s2.total);
     const dpp = Math.round((p2 - p1) * 10) / 10;
     const L = [];
     L.push(`[재고조사 비교 보고서] 날짜 1: ${d1.date} / 날짜 2: ${d2.date} / 부서: ${sel.length ? sel.join(", ") : "(선택 없음)"}`);
-    L.push(`전체: 날짜 1 ${s1.done}건 / ${s1.total}건 (${p1}%), 날짜 2 ${s2.done}건 / ${s2.total}건 (${p2}%) → ${dpp >= 0 ? "+" : ""}${dpp}%p. 미확인 ${s1.unchecked}건 → ${s2.unchecked}건, 분할 진행 ${s1.partial}건 → ${s2.partial}건.`);
+    L.push(`전체: 날짜 1 ${s1.done + s1.partial}건 / ${s1.total}건 (${p1}%), 날짜 2 ${s2.done + s2.partial}건 / ${s2.total}건 (${p2}%) → ${dpp >= 0 ? "+" : ""}${dpp}%p. 미확인 ${s1.unchecked}건 → ${s2.unchecked}건, 분할 진행 ${s1.partial}건 → ${s2.partial}건.`);
     L.push("부서별:");
     sel.forEach(k => {
         const a = d1.depts[k] || { total: 0, done: 0, unchecked: 0, gone: 0 }, b = d2.depts[k] || { total: 0, done: 0, unchecked: 0, gone: 0 };
-        const pa = rptPct(a.done, a.total), pb = rptPct(b.done, b.total), dp = Math.round((pb - pa) * 10) / 10;
-        L.push(`- ${k}: 날짜 1 ${a.done}/${a.total}건 (${pa}%), 날짜 2 ${b.done}/${b.total}건 (${pb}%) → ${dp >= 0 ? "+" : ""}${dp}%p, 미확인 ${a.unchecked} → ${b.unchecked}건, 사라짐 ${a.gone} → ${b.gone}건`);
+        const pa = rptPct(rptDone(a), a.total), pb = rptPct(rptDone(b), b.total), dp = Math.round((pb - pa) * 10) / 10;
+        L.push(`- ${k}: 날짜 1 ${rptDone(a)}/${a.total}건 (${pa}%), 날짜 2 ${rptDone(b)}/${b.total}건 (${pb}%) → ${dp >= 0 ? "+" : ""}${dp}%p, 미확인 ${a.unchecked} → ${b.unchecked}건, 사라짐 ${a.gone} → ${b.gone}건`);
     });
     const g1 = rptGoneOf(d1, selected), g2 = rptGoneOf(d2, selected);
-    L.push(`다음 날 사라진 LOT: 날짜 1 ${g1.length}건, 날짜 2 ${g2.length}건 (사라짐은 다음 날 재고 목록에 없다는 뜻, 전산 확인 필요).`);
+    L.push(`다음 날 사라진 LOT (미확인 LOT만): 날짜 1 ${g1.length}건, 날짜 2 ${g2.length}건 (사라짐은 다음 날 재고 목록에 없다는 뜻, 전산 확인 필요).`);
     L.push("미확인 상태별:");
     const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
     stKeys.slice(0, 8).forEach(k => L.push(`- ${k}: 날짜 1 ${sc1[k] || 0}건, 날짜 2 ${sc2[k] || 0}건`));
@@ -309,8 +312,10 @@ function buildReportPlainText(d1, d2, selected) {
     sel.forEach(k => {
         const a = d1.depts[k] || { unchecked: 0 }, b = d2.depts[k] || { unchecked: 0 };
         const ca = (d1.statusByDept || {})[k] || {}, cb = (d2.statusByDept || {})[k] || {};
-        const t = c => { const x = rptTop3(c); return x.length ? x.join(", ") : "-"; };
-        L.push(`- ${k}: 날짜 1 미확인 ${a.unchecked}건 (${t(ca)}) → 날짜 2 미확인 ${b.unchecked}건 (${t(cb)})`);
+        L.push(`- ${k} 날짜 1 미확인 ${a.unchecked}건`);
+        rptTop3Ranked(ca).forEach(x => L.push(`    ${x}`));
+        L.push(`- ${k} 날짜 2 미확인 ${b.unchecked}건`);
+        rptTop3Ranked(cb).forEach(x => L.push(`    ${x}`));
     });
     L.push(`※ 과거 스냅샷 수정 없음. 작성: ${kstNow()} (KST)`);
     return L.join("\n");
@@ -320,17 +325,17 @@ function downloadReportExcel(d1, d2, selected) {
     const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
-    const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
+    const p1 = rptPct(s1.done + s1.partial, s1.total), p2 = rptPct(s2.done + s2.partial, s2.total);
     const rows = [["재고조사 비교 보고서"], ["날짜 1", d1.date], ["날짜 2", d2.date], ["부서", sel.length ? sel.join(", ") : "(선택 없음)"], ["작성 시각", kstNow() + " (KST)"], [],
         ["부서", "날짜1 완료", "날짜1 전체", "날짜1 완료율(%)", "날짜2 완료", "날짜2 전체", "날짜2 완료율(%)", "증감(%p)", "미확인 날짜1", "미확인 날짜2", "사라짐 날짜1", "사라짐 날짜2"]];
     sel.forEach(k => {
         const a = d1.depts[k] || { total: 0, done: 0, unchecked: 0, gone: 0 }, b = d2.depts[k] || { total: 0, done: 0, unchecked: 0, gone: 0 };
-        const pa = rptPct(a.done, a.total), pb = rptPct(b.done, b.total);
-        rows.push([k, a.done, a.total, pa, b.done, b.total, pb, Math.round((pb - pa) * 10) / 10, a.unchecked, b.unchecked, a.gone, b.gone]);
+        const pa = rptPct(rptDone(a), a.total), pb = rptPct(rptDone(b), b.total);
+        rows.push([k, rptDone(a), a.total, pa, rptDone(b), b.total, pb, Math.round((pb - pa) * 10) / 10, a.unchecked, b.unchecked, a.gone, b.gone]);
     });
-    rows.push(["합계", s1.done, s1.total, p1, s2.done, s2.total, p2, Math.round((p2 - p1) * 10) / 10, s1.unchecked, s2.unchecked, s1.gone, s2.gone]);
+    rows.push(["합계", s1.done + s1.partial, s1.total, p1, s2.done + s2.partial, s2.total, p2, Math.round((p2 - p1) * 10) / 10, s1.unchecked, s2.unchecked, s1.gone, s2.gone]);
     rows.push([]);
-    rows.push(["다음 날 사라진 LOT", "날짜1 " + rptGoneOf(d1, selected).length + "건", "날짜2 " + rptGoneOf(d2, selected).length + "건"]);
+    rows.push(["다음 날 사라진 LOT (미확인 LOT만)", "날짜1 " + rptGoneOf(d1, selected).length + "건", "날짜2 " + rptGoneOf(d2, selected).length + "건"]);
     rows.push([]);
     rows.push(["미확인 LOT상태", "날짜1", "날짜2", "증감"]);
     const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
