@@ -51,7 +51,8 @@ export function makeDeptPicker(sel, depts, onChange, opt = {}){
     let items = depts.slice();
     if (!document.getElementById("dept-pick-style")){
         const st = document.createElement("style"); st.id = "dept-pick-style";
-        st.textContent = ".dept-pick-btn{padding:6px;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;letter-spacing:-0.3px;white-space:nowrap;flex:0 0 auto;cursor:pointer;font-weight:normal;}" +
+        st.textContent = ".dept-pick-btn{padding:2px 6px;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:4px;font-size:11px;letter-spacing:-0.3px;white-space:nowrap;flex:0 0 auto;cursor:pointer;font-weight:normal;}" +
+            ".dept-pick-btn.active{background:#0b3d5c;color:#fff;border-color:#4fc3ff;}" +
             ".dept-pick-panel{position:fixed;z-index:9999;background:#1c1c1c;border:1px solid #4fc3ff;border-radius:8px;padding:6px 4px;max-height:70vh;overflow:auto;min-width:170px;box-shadow:0 6px 20px rgba(0,0,0,.6);}" +
             ".dept-pick-panel label{display:flex;align-items:center;gap:8px;padding:7px 12px;font-size:14px;color:#eee;cursor:pointer;white-space:nowrap;}" +
             ".dept-pick-panel label:hover{background:#262e37;}.dept-pick-panel input{width:18px;height:18px;}" +
@@ -396,34 +397,95 @@ export function stockInfoText(date, st) {
 // 표 머리말(▾ 버튼)을 누르면 뜨는 팝업. 엑셀과 같은 동작: 값 검색, (모두 선택), 값별 체크박스(중복 선택),
 // 0건인 값은 숨김(단 이미 고른 값은 해제할 수 있게 남김), 확인을 눌러야만 적용되고 취소/바깥 클릭은 버린다.
 // selected: null = 전체, Set = 고른 값만 (빈 Set = 해당 없음). onApply에는 같은 규칙으로 돌려준다.
+// 값 목록은 지금 보고 있는 탭(표) 기준이라, 다른 탭의 값은 안 뜰 수 있다. 그럴 때는 팝업 안에 안내가 뜬다.
+// 수량 같은 숫자는 체크박스가 아니라 범위 팝업(openRangeFilter)을 쓴다.
 let _hfPopup = null, _hfOnDocClick = null;
+function ensureHfStyle() {
+    if (document.getElementById("hf-style")) return;
+    const st = document.createElement("style"); st.id = "hf-style";
+    st.textContent = ".hf-btn{margin-left:4px;padding:2px 6px;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:4px;font-size:11px;cursor:pointer;font-weight:normal;}" +
+        ".hf-btn.active{background:#0b3d5c;color:#fff;border-color:#4fc3ff;}" +
+        ".hf-popup{position:fixed;z-index:9999;background:#1c1c1c;border:1px solid #4fc3ff;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.6);min-width:220px;max-width:min(320px,92vw);padding:8px;box-sizing:border-box;}" +
+        ".hf-title{font-size:13px;font-weight:bold;color:#fff;margin-bottom:6px;}" +
+        ".hf-note{font-size:12px;color:#888;margin-bottom:6px;}" +
+        ".hf-search{width:100%;box-sizing:border-box;padding:7px 10px;margin-bottom:6px;background:#111;color:#eee;border:1px solid #444;border-radius:6px;font-size:13px;}" +
+        ".hf-list{max-height:46vh;overflow:auto;}" +
+        ".hf-list label{display:flex;align-items:center;gap:8px;padding:6px 8px;font-size:13px;color:#eee;cursor:pointer;white-space:nowrap;}" +
+        ".hf-list label:hover{background:#262e37;}.hf-list input{width:17px;height:17px;}" +
+        ".hf-foot{display:flex;gap:6px;margin-top:8px;}" +
+        ".hf-foot button{flex:1;padding:7px;background:#222;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;cursor:pointer;}" +
+        ".hf-foot button.primary{background:#4fc3ff;color:#111;border-color:#4fc3ff;font-weight:bold;}" +
+        ".hf-range{display:flex;gap:6px;align-items:center;margin-bottom:6px;}" +
+        ".hf-range input{flex:1;min-width:0;box-sizing:border-box;padding:7px 8px;background:#111;color:#eee;border:1px solid #444;border-radius:6px;font-size:13px;}";
+    document.head.appendChild(st);
+}
+function placeHfPopup(anchor, pop) {
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = Math.max(4, Math.min(r.left, window.innerWidth - pop.offsetWidth - 4)) + "px";
+    const below = r.bottom + 4;
+    pop.style.top = (below + pop.offsetHeight > window.innerHeight && r.top - pop.offsetHeight - 4 > 0 ? Math.max(4, r.top - pop.offsetHeight - 4) : below) + "px";
+}
+function armHfPopup(pop) {
+    _hfPopup = pop;
+    _hfOnDocClick = () => closeHeaderFilter();
+    setTimeout(() => document.addEventListener("click", _hfOnDocClick), 0);
+    document.addEventListener("keydown", function escKey(e) { if (e.key === "Escape") { closeHeaderFilter(); document.removeEventListener("keydown", escKey); } });
+}
 export function closeHeaderFilter() {
     if (_hfPopup) { _hfPopup.remove(); _hfPopup = null; }
     if (_hfOnDocClick) { document.removeEventListener("click", _hfOnDocClick); _hfOnDocClick = null; }
 }
+export function closeRangeFilter() { closeHeaderFilter(); }
+export function passRange(range, value) {
+    if (!range) return true;
+    if (value === null || value === undefined || value === "" || isNaN(Number(value))) return false;
+    const v = Number(value);
+    if (range.min !== null && range.min !== undefined && v < range.min) return false;
+    if (range.max !== null && range.max !== undefined && v > range.max) return false;
+    return true;
+}
+export function rangeText(range) {
+    if (!range) return "";
+    const lo = range.min !== null && range.min !== undefined ? range.min + " 이상" : "";
+    const hi = range.max !== null && range.max !== undefined ? range.max + " 이하" : "";
+    return [lo, hi].filter(Boolean).join(" · ");
+}
+// 수량 범위 팝업: 최소/최대 숫자 입력. 비워 두면 제한 없음. 둘 다 비우면 전체. 최소>최대면 서로 바꾼다.
+export function openRangeFilter(anchor, cfg) {
+    closeHeaderFilter();
+    ensureHfStyle();
+    const cur = cfg.value || null;
+    const pop = document.createElement("div"); pop.className = "hf-popup";
+    pop.innerHTML = `<div class="hf-title">${esc(cfg.title || "범위 필터")}</div>` +
+        `<div class="hf-note">숫자 범위입니다. 비워 두면 제한이 없습니다.</div>` +
+        `<div class="hf-range"><input type="number" class="hf-min" placeholder="최소" aria-label="최소" value="${cur && cur.min !== null && cur.min !== undefined ? esc(cur.min) : ""}"><span>~</span><input type="number" class="hf-max" placeholder="최대" aria-label="최대" value="${cur && cur.max !== null && cur.max !== undefined ? esc(cur.max) : ""}"></div>` +
+        `<div class="hf-foot"><button type="button" data-act="clear">해제</button><button type="button" data-act="cancel">취소</button><button type="button" class="primary" data-act="ok">확인</button></div>`;
+    const minEl = pop.querySelector(".hf-min"), maxEl = pop.querySelector(".hf-max");
+    pop.querySelectorAll("input").forEach(el => el.addEventListener("click", e => e.stopPropagation()));
+    pop.querySelector('[data-act="clear"]').onclick = () => { closeHeaderFilter(); cfg.onApply(null); };
+    pop.querySelector('[data-act="cancel"]').onclick = () => closeHeaderFilter();
+    pop.querySelector('[data-act="ok"]').onclick = () => {
+        let mn = minEl.value === "" ? null : Number(minEl.value);
+        let mx = maxEl.value === "" ? null : Number(maxEl.value);
+        if (mn === null && mx === null) { closeHeaderFilter(); cfg.onApply(null); return; }
+        if (mn !== null && mx !== null && mn > mx) { const t = mn; mn = mx; mx = t; }
+        closeHeaderFilter(); cfg.onApply({ min: mn, max: mx });
+    };
+    pop.addEventListener("click", e => e.stopPropagation());
+    document.body.appendChild(pop);
+    placeHfPopup(anchor, pop);
+    armHfPopup(pop);
+}
 export function openHeaderFilter(anchor, cfg) {
     closeHeaderFilter();
-    if (!document.getElementById("hf-style")) {
-        const st = document.createElement("style"); st.id = "hf-style";
-        st.textContent = ".hf-btn{margin-left:4px;padding:1px 5px;background:transparent;color:#aaa;border:1px solid #444;border-radius:4px;font-size:10px;cursor:pointer;}" +
-            ".hf-btn.active{background:#0b3d5c;color:#fff;border-color:#4fc3ff;}" +
-            ".hf-popup{position:fixed;z-index:9999;background:#1c1c1c;border:1px solid #4fc3ff;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.6);min-width:220px;max-width:min(320px,92vw);padding:8px;box-sizing:border-box;}" +
-            ".hf-title{font-size:13px;font-weight:bold;color:#fff;margin-bottom:6px;}" +
-            ".hf-search{width:100%;box-sizing:border-box;padding:7px 10px;margin-bottom:6px;background:#111;color:#eee;border:1px solid #444;border-radius:6px;font-size:13px;}" +
-            ".hf-list{max-height:46vh;overflow:auto;}" +
-            ".hf-list label{display:flex;align-items:center;gap:8px;padding:6px 8px;font-size:13px;color:#eee;cursor:pointer;white-space:nowrap;}" +
-            ".hf-list label:hover{background:#262e37;}.hf-list input{width:17px;height:17px;}" +
-            ".hf-foot{display:flex;gap:6px;margin-top:8px;}" +
-            ".hf-foot button{flex:1;padding:7px;background:#222;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;cursor:pointer;}" +
-            ".hf-foot button.primary{background:#4fc3ff;color:#111;border-color:#4fc3ff;font-weight:bold;}";
-        document.head.appendChild(st);
-    }
+    ensureHfStyle();
     const values = (cfg.values || []).slice();
     const allValues = values.map(v => v.value);
     const draft = cfg.selected === null || cfg.selected === undefined ? new Set(allValues) : new Set(cfg.selected);
     let query = "";
     const pop = document.createElement("div"); pop.className = "hf-popup";
     pop.innerHTML = `<div class="hf-title">${esc(cfg.title || "필터")}</div>` +
+        `<div class="hf-note">지금 표에 있는 값만 표시합니다 (0건 숨김).</div>` +
         `<input type="text" class="hf-search" placeholder="값 검색..." aria-label="값 검색">` +
         `<div class="hf-list"></div>` +
         `<div class="hf-foot"><button type="button" class="primary">확인</button><button type="button">취소</button></div>`;
@@ -435,7 +497,8 @@ export function openHeaderFilter(anchor, cfg) {
         const allChecked = allValues.length > 0 && allValues.every(v => draft.has(v));
         listEl.innerHTML = `<label><input type="checkbox" data-all${allChecked ? " checked" : ""}> (모두 선택)</label>` +
             shown.map(v => `<label><input type="checkbox" value="${esc(v.value)}"${draft.has(v.value) ? " checked" : ""}> ${esc(v.value)} (${v.count})</label>`).join("") +
-            (values.length && !shown.length ? `<div style="padding:8px;color:#888;font-size:13px;">검색 결과가 없습니다.</div>` : "");
+            (!values.length ? `<div style="padding:8px;color:#888;font-size:13px;">지금 표에는 값이 없습니다. 다른 탭을 보거나 머리말 필터를 초기화해 보세요.</div>` :
+                (!shown.length ? `<div style="padding:8px;color:#888;font-size:13px;">검색 결과가 없습니다.</div>` : ""));
         listEl.querySelectorAll("input").forEach(cb => {
             cb.onchange = () => {
                 if (cb.hasAttribute("data-all")) { if (cb.checked) allValues.forEach(v => draft.add(v)); else draft.clear(); }
@@ -451,13 +514,7 @@ export function openHeaderFilter(anchor, cfg) {
     pop.addEventListener("click", e => e.stopPropagation());
     document.body.appendChild(pop);
     build();
-    const r = anchor.getBoundingClientRect();
-    pop.style.left = Math.max(4, Math.min(r.left, window.innerWidth - pop.offsetWidth - 4)) + "px";
-    const below = r.bottom + 4;
-    pop.style.top = (below + pop.offsetHeight > window.innerHeight && r.top - pop.offsetHeight - 4 > 0 ? Math.max(4, r.top - pop.offsetHeight - 4) : below) + "px";
+    placeHfPopup(anchor, pop);
     searchEl.focus();
-    _hfPopup = pop;
-    _hfOnDocClick = () => closeHeaderFilter();
-    setTimeout(() => document.addEventListener("click", _hfOnDocClick), 0);
-    document.addEventListener("keydown", function escKey(e) { if (e.key === "Escape") { closeHeaderFilter(); document.removeEventListener("keydown", escKey); } });
+    armHfPopup(pop);
 }
