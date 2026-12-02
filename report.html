@@ -149,7 +149,7 @@ const rptDefaultSelected = keys => new Set(keys.filter(k => k.split(" (")[0] !==
 // 화면의 실사현황과 같은 기준이다 (실사불가 상태·제외 품목 제외, 대상 외 입력 연결 반영, 분할 진행은 따로 셈).
 async function loadRoundStats(dateStr) {
     const stockInfo = await loadStockExact(dateStr, "first");
-    const empty = { date: dateStr, hasStock: false, hasNext: false, depts: {}, gone: [], statusCounts: {}, total: 0, done: 0, unchecked: 0, partial: 0 };
+    const empty = { date: dateStr, hasStock: false, hasNext: false, depts: {}, gone: [], statusCounts: {}, statusByDept: {}, total: 0, done: 0, unchecked: 0, partial: 0 };
     if (!stockInfo.exact || !stockInfo.rows.length) return empty;
     const masterRows = stockInfo.rows.filter(r => r.chk_type !== "실사불가 상태" && !isExcludedItem(r));
     let qtyChanges = new Map(), hasNext = false;
@@ -182,7 +182,7 @@ async function loadRoundStats(dateStr) {
         const a = agg[tgt] || (agg[tgt] = { sum: 0, n: 0 });
         a.sum += raw[lot].sum; a.n += raw[lot].n;
     });
-    const out = { date: dateStr, hasStock: true, hasNext, depts: {}, gone: [], statusCounts: {}, total: masterRows.length, done: 0, unchecked: 0, partial: 0 };
+    const out = { date: dateStr, hasStock: true, hasNext, depts: {}, gone: [], statusCounts: {}, statusByDept: {}, total: masterRows.length, done: 0, unchecked: 0, partial: 0 };
     masterRows.forEach(m => {
         const key = rptDeptKey(m);
         const g = out.depts[key] || (out.depts[key] = { total: 0, done: 0, unchecked: 0, partial: 0, gone: 0 });
@@ -195,7 +195,7 @@ async function loadRoundStats(dateStr) {
         else st = "done";
         if (st === "done") { g.done++; out.done++; }
         else if (st === "partial") { g.partial++; out.partial++; }
-        else { g.unchecked++; out.unchecked++; const sk = statusText(m); out.statusCounts[sk] = (out.statusCounts[sk] || 0) + 1; }
+        else { g.unchecked++; out.unchecked++; const sk = statusText(m); out.statusCounts[sk] = (out.statusCounts[sk] || 0) + 1; const sbd = out.statusByDept[key] || (out.statusByDept[key] = {}); sbd[sk] = (sbd[sk] || 0) + 1; }
         const ch = qtyChanges.get(m.lot_no);
         if (ch && (ch.disappeared || ch.nextQty === 0)) {
             g.gone++;
@@ -211,6 +211,11 @@ const rptSum = (st, selected) => {
     return s;
 };
 const rptGoneOf = (st, selected) => st.gone.filter(g => selected.has(g.dept));
+const rptStatusCounts = (st, selected) => {
+    const m = {};
+    selected.forEach(k => { const d = (st.statusByDept || {})[k]; if (d) Object.keys(d).forEach(sk => { m[sk] = (m[sk] || 0) + d[sk]; }); });
+    return m;
+};
 
 // 그래프: 부서별 완료율 막대 2개(날짜 1 파랑 / 날짜 2 주황) + 상태별 건수 막대 2개
 const rptBarPair = (label, v1, w1, t1, v2, w2, t2) =>
@@ -219,6 +224,7 @@ const rptBarPair = (label, v1, w1, t1, v2, w2, t2) =>
     `<span class="rpt-bar-bg"><i class="rpt-bar2" style="display:block;width:${Math.max(0, Math.min(100, w2))}%;"></i></span><span class="rpt-bar-val">${esc(t2)}</span></div>`;
 
 function buildReportView(d1, d2, selected) {
+    const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
     const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
@@ -249,20 +255,20 @@ function buildReportView(d1, d2, selected) {
         h += rptBarPair("사라진 LOT", 0, g1.length / maxGone * 100, g1.length + "건", 0, g2.length / maxGone * 100, g2.length + "건");
         h += `<div class="rpt-note">날짜 1: ${g1.length}건 (목록에서 사라짐 ${g1.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g1.filter(x => x.reason === "수량 0").length}건) · 날짜 2: ${g2.length}건 (사라짐 ${g2.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g2.filter(x => x.reason === "수량 0").length}건). '사라짐'은 다음 날 재고 목록에 없다는 뜻이며, 전산 삭제 여부는 따로 확인해야 합니다. 사라진 LOT 목록은 엑셀에서 볼 수 있습니다.</div>`;
     }
-    const stKeys = [...new Set([...Object.keys(d1.statusCounts), ...Object.keys(d2.statusCounts)])].sort((a, b) => ((d1.statusCounts[b] || 0) + (d2.statusCounts[b] || 0)) - ((d1.statusCounts[a] || 0) + (d2.statusCounts[a] || 0)));
+    const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
     const stTop = stKeys.slice(0, 8);
-    const stRest1 = stKeys.slice(8).reduce((s, k) => s + (d1.statusCounts[k] || 0), 0);
-    const stRest2 = stKeys.slice(8).reduce((s, k) => s + (d2.statusCounts[k] || 0), 0);
+    const stRest1 = stKeys.slice(8).reduce((s, k) => s + (sc1[k] || 0), 0);
+    const stRest2 = stKeys.slice(8).reduce((s, k) => s + (sc2[k] || 0), 0);
     h += `<div class="rpt-sec">미확인 LOT 상태별 비교 (표 + 그래프)</div><table class="rpt-table"><thead><tr><th>LOT상태</th><th>날짜 1</th><th>날짜 2</th><th>증감</th></tr></thead><tbody>`;
     stTop.forEach(k => {
-        const a = d1.statusCounts[k] || 0, b = d2.statusCounts[k] || 0;
+        const a = sc1[k] || 0, b = sc2[k] || 0;
         h += `<tr><td>${esc(k)}</td><td>${fmt(a)}건</td><td>${fmt(b)}건</td><td>${b - a >= 0 ? "+" : ""}${fmt(b - a)}건</td></tr>`;
     });
     if (stKeys.length > 8) h += `<tr><td>기타 ${stKeys.length - 8}개 상태</td><td>${fmt(stRest1)}건</td><td>${fmt(stRest2)}건</td><td>${stRest2 - stRest1 >= 0 ? "+" : ""}${fmt(stRest2 - stRest1)}건</td></tr>`;
     h += `</tbody></table>`;
-    const maxSt = Math.max(...stTop.map(k => Math.max(d1.statusCounts[k] || 0, d2.statusCounts[k] || 0)), 1);
+    const maxSt = Math.max(...stTop.map(k => Math.max(sc1[k] || 0, sc2[k] || 0)), 1);
     stTop.forEach(k => {
-        const a = d1.statusCounts[k] || 0, b = d2.statusCounts[k] || 0;
+        const a = sc1[k] || 0, b = sc2[k] || 0;
         h += rptBarPair(k, 0, a / maxSt * 100, a + "건", 0, b / maxSt * 100, b + "건");
     });
     h += `<div class="rpt-foot">※ 과거 재고 스냅샷은 수정하지 않고 조회만으로 비교했습니다. 분할 진행(1F·청우 누적 미달)은 조사 완료에 포함하지 않았습니다.</div></div>`;
@@ -270,6 +276,7 @@ function buildReportView(d1, d2, selected) {
 }
 
 function buildReportPlainText(d1, d2, selected) {
+    const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
     const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
@@ -286,13 +293,14 @@ function buildReportPlainText(d1, d2, selected) {
     const g1 = rptGoneOf(d1, selected), g2 = rptGoneOf(d2, selected);
     L.push(`다음 날 사라진 LOT: 날짜 1 ${g1.length}건, 날짜 2 ${g2.length}건 (사라짐은 다음 날 재고 목록에 없다는 뜻, 전산 확인 필요).`);
     L.push("미확인 상태별:");
-    const stKeys = [...new Set([...Object.keys(d1.statusCounts), ...Object.keys(d2.statusCounts)])].sort((a, b) => ((d1.statusCounts[b] || 0) + (d2.statusCounts[b] || 0)) - ((d1.statusCounts[a] || 0) + (d2.statusCounts[a] || 0)));
-    stKeys.slice(0, 8).forEach(k => L.push(`- ${k}: 날짜 1 ${d1.statusCounts[k] || 0}건, 날짜 2 ${d2.statusCounts[k] || 0}건`));
+    const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
+    stKeys.slice(0, 8).forEach(k => L.push(`- ${k}: 날짜 1 ${sc1[k] || 0}건, 날짜 2 ${sc2[k] || 0}건`));
     L.push(`※ 과거 스냅샷 수정 없음. 작성: ${kstNow()} (KST)`);
     return L.join("\n");
 }
 
 function downloadReportExcel(d1, d2, selected) {
+    const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
     const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
@@ -308,8 +316,8 @@ function downloadReportExcel(d1, d2, selected) {
     rows.push(["다음 날 사라진 LOT", "날짜1 " + rptGoneOf(d1, selected).length + "건", "날짜2 " + rptGoneOf(d2, selected).length + "건"]);
     rows.push([]);
     rows.push(["미확인 LOT상태", "날짜1", "날짜2", "증감"]);
-    const stKeys = [...new Set([...Object.keys(d1.statusCounts), ...Object.keys(d2.statusCounts)])].sort((a, b) => ((d1.statusCounts[b] || 0) + (d2.statusCounts[b] || 0)) - ((d1.statusCounts[a] || 0) + (d2.statusCounts[a] || 0)));
-    stKeys.forEach(k => rows.push([k, d1.statusCounts[k] || 0, d2.statusCounts[k] || 0, (d2.statusCounts[k] || 0) - (d1.statusCounts[k] || 0)]));
+    const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
+    stKeys.forEach(k => rows.push([k, sc1[k] || 0, sc2[k] || 0, (sc2[k] || 0) - (sc1[k] || 0)]));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "비교 보고서");
     const goneHeader = ["LOT NO", "부서", "품번", "품명", "기준수량", "구분", "기준상태", "바뀐 뒤 상태"];
