@@ -49,10 +49,7 @@ export const deptOverrideOf = r => (r && r.lot_no && _deptOverrides.has(r.lot_no
 export const deptOverrideCount = () => _deptOverrides.size;
 export async function loadDeptOverrides() {
     try {
-        // dept_override 조회가 끝나지 않으면 화면 전체가 '불러오는 중'에 멈추므로 8초 타임아웃을 둔다.
-        // 타임아웃/표 없음이면 부서 수동변경 없이 계속 진행한다.
-        const q = sb.from("dept_override").select("lot_no,department");
-        const { data, error } = await Promise.race([q, new Promise((_, rej) => setTimeout(() => rej(new Error("dept_override timeout")), 8000))]);
+        const { data, error } = await sb.from("dept_override").select("lot_no,department");
         if (error) throw error;
         _deptOverrides.clear();
         (data || []).forEach(r => { if (r.lot_no && r.department) _deptOverrides.set(r.lot_no, r.department); });
