@@ -52,6 +52,8 @@ th{background:#222;color:#aaa;font-size:12px;}
 <select id="deptSelect"><option value="">전체 부서</option></select>
 <select id="whSelect"><option value="">전체 창고</option></select>
 <select id="typeSelect"><option value="">전체 유형</option></select>
+<select id="itemSelect"><option value="">전체 품명</option></select>
+<select id="cmpSelect" title="변동 비교 대상"><option value="next">다음 날 비교</option><option value="latest">최신 재고 비교</option></select>
 <button class="btn-export" id="refreshBtn">🔄 새로고침</button>
 <button class="btn-export" id="exportBtn">📥 다운로드</button>
 </div>
@@ -59,7 +61,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div id="content"><div class="empty">불러오는 중...</div></div>
 
 <script type="module">
-import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, addDays, loadStockExact, buildQtyChangeMap, qtyChangeText, DEPARTMENTS_W, makeDeptPicker, effDept, lotStatusTokens, matchesTypePick } from "./common.js?v=11";
+import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, DEPARTMENTS_W, makeDeptPicker, effDept, lotStatusTokens, matchesTypePick } from "./common.js?v=12";
 renderNavbar("progress");
 
 
@@ -76,9 +78,12 @@ const content = document.getElementById("content");
 const deptPick = makeDeptPicker(deptSelect, DEPARTMENTS_W, () => render());
 const whPick = makeDeptPicker(document.getElementById("whSelect"), [], () => render(), { allLabel: "전체 창고", unit: "창고" });
 const typePick = makeDeptPicker(document.getElementById("typeSelect"), [], () => render(), { allLabel: "전체 유형", unit: "유형" });
+const itemPick = makeDeptPicker(document.getElementById("itemSelect"), [], () => render(), { allLabel: "전체 품명", unit: "품명" });
 function filteredMasterRows(){
-    return masterRows.filter(r => deptPick.has(effDept(r)) && whPick.has(r.warehouse || "") && matchesTypePick(r, typePick));
+    return masterRows.filter(r => deptPick.has(effDept(r)) && whPick.has(r.warehouse || "") && matchesTypePick(r, typePick) && itemPick.has(r.item_name || ""));
 }
+let cmpMode = 'next'; // next: 다음 날(D+1) 비교 / latest: 최신 재고 비교 — 둘 다 읽기 전용, 과거 스냅샷은 수정하지 않음
+const cmpSelect = document.getElementById("cmpSelect");
 
 let currentView = 'unchecked';
 let masterDate = null;
@@ -101,9 +106,10 @@ function friendlyErrorMessage(e){
 }
 
 let stockInfo = null;
-let nextStockInfo = null;   // 다음 날 스냅샷 (읽기 전용 비교용, 과거 데이터는 수정하지 않음)
+let nextStockInfo = null;   // 비교 대상 스냅샷 (다음 날 또는 최신, 읽기 전용 비교용, 과거 데이터는 수정하지 않음)
 let nextDateStr = "";
-let qtyChanges = new Map(); // lot_no -> 다음 날 수량·상태 변동 (미확인 LOT 전용 표시용)
+let cmpLabel = "";
+let qtyChanges = new Map(); // lot_no -> 비교 대상 수량·상태 변동 (미확인 LOT 전용 표시용)
 let hasNextStock = false;
 async function loadData(){
     content.innerHTML = '<div class="empty">불러오는 중...</div>';
@@ -115,14 +121,22 @@ async function loadData(){
         masterRows = stockInfo.rows.filter(r => r.chk_type !== '실사불가 상태');
         whPick.setItems(Array.from(new Set(masterRows.map(r => r.warehouse).filter(Boolean))).sort());
         typePick.setItems(Array.from(new Set(masterRows.flatMap(r => lotStatusTokens(r)))).sort((a, b) => a.localeCompare(b, "ko")));
+        itemPick.setItems(Array.from(new Set(masterRows.map(r => r.item_name).filter(Boolean))).sort((a, b) => a.localeCompare(b, "ko")));
 
-        // 다음 날 변동 비교: 기준일 이후의 변화만 본다. 다음 날 재고가 정확히 없으면 비교하지 않음.
-        nextDateStr = addDays(dateInput.value, 1);
+        // 변동 비교: 기준일 이후의 변화만 본다. 비교 대상이 정확히 없으면 비교하지 않음.
         try {
-            nextStockInfo = await loadStockExact(nextDateStr, "last");
+            if (cmpMode === 'latest'){
+                nextStockInfo = await loadLatestStock();
+                nextDateStr = nextStockInfo.uploadDate || "";
+                cmpLabel = `최신 재고(${esc(nextDateStr)}) 마지막 실행분`;
+            } else {
+                nextDateStr = addDays(dateInput.value, 1);
+                nextStockInfo = await loadStockExact(nextDateStr, "last");
+                cmpLabel = `다음 날(${esc(nextDateStr)}) 마지막 실행분`;
+            }
             const built = buildQtyChangeMap(masterRows, nextStockInfo);
             qtyChanges = built.map; hasNextStock = built.hasNext;
-        } catch(e){ console.error("다음 날 재고 비교 실패(변동 표시 없이 계속)", e); nextStockInfo = null; qtyChanges = new Map(); hasNextStock = false; }
+        } catch(e){ console.error("변동 비교 실패(변동 표시 없이 계속)", e); nextStockInfo = null; qtyChanges = new Map(); hasNextStock = false; }
 
         const logSnap = await fetchAll(() => sb.from(LOG_COL).select('*').eq('scan_date', dateInput.value));
         dateLogs = [];
@@ -212,8 +226,11 @@ function render(){
     const total = filteredMaster.length;
     const checked = total - unchecked.length;
     const percent = total > 0 ? Math.round(checked / total * 100) : 0;
-    // 미확인 LOT 중 다음 날 수량·상태가 바뀐 것만 따로 모음 (과거 스냅샷은 건드리지 않고 조회만으로 비교)
+    // 미확인 LOT 중 비교 대상과 비교해 수량·상태가 바뀐 것만 따로 모음 (확인된 LOT은 제외, 과거 스냅샷은 건드리지 않고 조회만으로 비교)
     const changed = unchecked.filter(r => qtyChanges.has(r.lot_no));
+    const cmpHeader = cmpMode === 'latest' ? '최신 변동' : '다음 날 변동';
+    // 필터가 걸려 있으면 탭 건수는 전체가 아니다. 전산 적용 전 "진짜 없음" 판단은 필터를 전부 해제한 상태에서 해야 한다.
+    const filtersActive = deptPick.size() + whPick.size() + typePick.size() + itemPick.size() > 0;
 
     let html = roundInfoHtml() + `
     <div class="progress-box">
@@ -221,7 +238,9 @@ function render(){
         <div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${percent}%;"></div></div>
         <div class="percent-label">${percent}%</div>
         <div class="master-note">1F·청우는 같은 LOT 을 나눠 입력한 수량을 합산하고, 누적이 전산수량 이상일 때 확인 완료로 봅니다.</div>
-        <div class="master-note">${hasNextStock ? `다음 날(${esc(nextDateStr)}) 마지막 실행분과 비교: 미확인 중 수량·상태 변동 <b style="color:#ffb84d;">${changed.length}</b>건 (과거 데이터는 수정하지 않음)` : `다음 날(${esc(nextDateStr)}) 재고가 없어 변동 비교를 할 수 없습니다.`}</div>
+        <div class="master-note">${hasNextStock ? `${cmpLabel}과 비교: 미확인 중 수량·상태 변동 <b style="color:#ffb84d;">${changed.length}</b>건 (과거 데이터는 수정하지 않음)` : `비교 대상(${esc(nextDateStr || '없음')}) 재고가 없어 변동 비교를 할 수 없습니다.`}</div>
+        ${filtersActive ? '<div class="master-note" style="color:#ffb84d;">⚠️ 필터가 적용 중입니다. 지금 건수는 전체가 아닙니다. "진짜 없음"을 확인할 때는 모든 필터를 전체로 해제한 뒤 \'미확인+변동\'이 0건인지 확인하세요.</div>' : ''}
+        ${stockInfo && !stockInfo.exact ? `<div class="master-note">⚠️ 기준일 재고가 없어 가장 가까운 이전 날짜(${esc(stockInfo.uploadDate || '')}) 재고와 비교하고 있습니다. 이 날짜 자체의 재고가 아닙니다.</div>` : ''}
     </div>
     <div class="tabs">
         <div class="tab ${currentView==='unchecked'?'active':''}" data-view="unchecked">🔲 미확인 (${unchecked.length})</div>
@@ -234,10 +253,10 @@ function render(){
         const list = currentView === 'changed' ? changed : unchecked;
         if (!list.length){
             html += currentView === 'changed'
-                ? `<div class="empty">${hasNextStock ? '미확인 LOT 중 다음 날 수량·상태가 바뀐 건이 없습니다.' : '다음 날 재고가 없어 변동 비교를 할 수 없습니다.'}</div>`
+                ? `<div class="empty">${hasNextStock ? (filtersActive ? '필터 조건 안에서는 바뀐 건이 없습니다. 전체를 확인하려면 모든 필터를 전체로 해제하세요.' : '미확인 LOT 중 수량·상태가 바뀐 건이 없습니다. (확인된 LOT은 이 목록에 나오지 않습니다.)') : '비교 대상 재고가 없어 변동 비교를 할 수 없습니다.'}</div>`
                 : '<div class="empty">🎉 이 날짜 기준으로 모든 LOT 확인이 완료됐습니다.</div>';
         } else {
-            html += '<div class="scroll-wrap"><table><thead><tr><th>#</th><th>LOT NO</th><th>부서</th><th>품번</th><th>품명</th><th>LOT상태</th><th>수량</th><th>누적 확인</th><th>창고</th><th>다음 날 변동</th></tr></thead><tbody>';
+            html += `<div class="scroll-wrap"><table><thead><tr><th>#</th><th>LOT NO</th><th>부서</th><th>품번</th><th>품명</th><th>LOT상태</th><th>수량</th><th>누적 확인</th><th>창고</th><th>${cmpHeader}</th></tr></thead><tbody>`;
             list.forEach((r,i) => {
                 const ch = qtyChanges.get(r.lot_no);
                 const chCell = ch ? `<span class="${ch.disappeared ? 'chg-gone' : 'chg-badge'}">${esc(qtyChangeText(ch))}</span>` : '-';
@@ -286,7 +305,7 @@ function buildExportRows(){
     const filteredMaster = filteredMasterRows();
     const agg = aggregateLogs();
 
-    const rows = [['#','확인여부','LOT NO','부서','외주구분','품번','품명','LOT상태','시스템수량','단위','창고','확인시각','확인자','확인부서','실제수량','차이','입력횟수','다음날수량','다음날변동']];
+    const rows = [['#','확인여부','LOT NO','부서','외주구분','품번','품명','LOT상태','시스템수량','단위','창고','확인시각','확인자','확인부서','실제수량','차이','입력횟수','비교수량','비교변동']];
 
     filteredMaster.forEach((r, i) => {
         const latest = agg.latestByLot[r.lot_no];
@@ -321,6 +340,7 @@ document.getElementById("exportBtn").onclick = () => {
 
 document.getElementById("refreshBtn").onclick = loadData;
 dateInput.addEventListener("change", loadData);
+cmpSelect.addEventListener("change", () => { cmpMode = cmpSelect.value; loadData(); });
 
 async function initDates(selected){
     try {

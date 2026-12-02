@@ -55,7 +55,10 @@ export function makeDeptPicker(sel, depts, onChange, opt = {}){
             ".dept-pick-panel{position:fixed;z-index:9999;background:#1c1c1c;border:1px solid #4fc3ff;border-radius:8px;padding:6px 4px;max-height:70vh;overflow:auto;min-width:170px;box-shadow:0 6px 20px rgba(0,0,0,.6);}" +
             ".dept-pick-panel label{display:flex;align-items:center;gap:8px;padding:7px 12px;font-size:14px;color:#eee;cursor:pointer;white-space:nowrap;}" +
             ".dept-pick-panel label:hover{background:#262e37;}.dept-pick-panel input{width:18px;height:18px;}" +
-            ".dept-pick-panel .sep{border-top:1px solid #444;margin-top:4px;padding-top:9px;color:#ffb84d;font-weight:bold;}";
+            ".dept-pick-panel .sep{border-top:1px solid #444;margin-top:4px;padding-top:9px;color:#ffb84d;font-weight:bold;}" +
+            ".dept-pick-search{position:sticky;top:0;z-index:2;width:100%;box-sizing:border-box;padding:7px 10px;margin:0 0 4px;background:#111;color:#eee;border:1px solid #444;border-radius:6px;font-size:13px;}" +
+            ".dept-pick-foot{display:flex;gap:6px;padding:6px 4px 2px;border-top:1px solid #333;margin-top:4px;}" +
+            ".dept-pick-foot button{flex:1;padding:6px;background:#222;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;cursor:pointer;}";
         document.head.appendChild(st);
     }
     sel.style.display = "none";
@@ -65,27 +68,48 @@ export function makeDeptPicker(sel, depts, onChange, opt = {}){
     const panel = document.createElement("div");
     panel.className = "dept-pick-panel"; panel.style.display = "none";
     document.body.appendChild(panel);
+    // 엑셀식 필터 팝업: 위에 값 검색창, (전체) + 값별 체크박스, 아래에 선택 해제/닫기.
+    // 검색은 목록만 좁히고 이미 고른 선택은 유지한다 (검색어에 가려진 값도 선택 해제되지 않음).
+    const searchEl = document.createElement("input");
+    searchEl.type = "text"; searchEl.className = "dept-pick-search"; searchEl.placeholder = "값 검색...";
+    searchEl.setAttribute("aria-label", "값 검색");
+    const listEl = document.createElement("div");
+    const footEl = document.createElement("div"); footEl.className = "dept-pick-foot";
+    const clearBtn = document.createElement("button"); clearBtn.type = "button"; clearBtn.textContent = "선택 해제";
+    const closeBtn = document.createElement("button"); closeBtn.type = "button"; closeBtn.textContent = "닫기";
+    footEl.append(clearBtn, closeBtn);
+    panel.append(searchEl, listEl, footEl);
+    let query = "";
+    searchEl.addEventListener("input", () => { query = searchEl.value.trim().toLowerCase(); buildList(); });
+    searchEl.addEventListener("click", e => e.stopPropagation());
+    clearBtn.addEventListener("click", e => { e.stopPropagation(); chosen.clear(); label(); buildList(); onChange(); });
+    closeBtn.addEventListener("click", e => { e.stopPropagation(); panel.style.display = "none"; });
     const chosen = new Set();
     const label = () => { btn.textContent = (chosen.size === 0 ? allLabel : chosen.size === 1 ? Array.from(chosen)[0] : chosen.size + "개 " + unit) + " ▾"; };
-    const build = () => {
-        panel.innerHTML = `<label><input type="checkbox" data-all${chosen.size === 0 ? " checked" : ""}> ${esc(allLabel)}</label>` +
-            items.map(d => `<label${d === WAIT_DEPT ? ' class="sep"' : ""}><input type="checkbox" value="${esc(d)}"${chosen.has(d) ? " checked" : ""}> ${esc(d)}</label>`).join("");
-        panel.querySelectorAll("input").forEach(cb => {
+    const buildList = () => {
+        const q = query;
+        const shown = items.filter(d => !q || d.toString().toLowerCase().indexOf(q) >= 0);
+        listEl.innerHTML = `<label><input type="checkbox" data-all${chosen.size === 0 ? " checked" : ""}> (전체)</label>` +
+            shown.map(d => `<label${d === WAIT_DEPT ? ' class="sep"' : ""}><input type="checkbox" value="${esc(d)}"${chosen.has(d) ? " checked" : ""}> ${esc(d)}</label>`).join("") +
+            (items.length && !shown.length ? `<div style="padding:8px 12px;color:#888;font-size:13px;">검색 결과가 없습니다.</div>` : "");
+        listEl.querySelectorAll("input").forEach(cb => {
             cb.onchange = () => {
                 if (cb.hasAttribute("data-all")) chosen.clear();
                 else if (cb.checked) chosen.add(cb.value); else chosen.delete(cb.value);
-                label(); build(); onChange();
+                label(); buildList(); onChange();
             };
         });
     };
+    const build = buildList;
     btn.onclick = e => {
         e.stopPropagation();
         if (panel.style.display !== "none"){ panel.style.display = "none"; return; }
-        build();
+        buildList();
         const r = btn.getBoundingClientRect();
         panel.style.left = Math.max(4, Math.min(r.left, window.innerWidth - 200)) + "px";
         panel.style.top = (r.bottom + 4) + "px";
         panel.style.display = "block";
+        searchEl.focus();
     };
     document.addEventListener("click", e => { if (!panel.contains(e.target) && e.target !== btn) panel.style.display = "none"; });
     label();
@@ -270,6 +294,15 @@ export async function loadStockExact(date, runPick = "last") {
     if (runAt){ const m = {}; snap.forEach(d => { const r = d.data(); if (key(r) === runAt) m[r.lot_no] = r; }); rows = Object.values(m); }
     else rows = Object.values(byLot);
     return { uploadDate: date, runAt, exact: true, rows, byLot, runs };
+}
+
+export async function loadLatestStock() {
+    // 가장 최근 upload_date의 마지막 실행분. 기준일 이후의 최신 상태를 보여주는 비교 대상이다.
+    // 과거 스냅샷을 수정하지 않고 SELECT만 한다.
+    const { data: top, error } = await sb.from("stock").select("upload_date").order("upload_date", { ascending: false }).limit(1);
+    if (error) throw error;
+    if (!top || !top.length) return { uploadDate: null, runAt: "", exact: false, rows: [], byLot: {}, runs: [] };
+    return loadStockExact(top[0].upload_date, "last");
 }
 
 export function stockStatusKey(r) {
