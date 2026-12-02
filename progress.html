@@ -37,6 +37,8 @@ th{background:#222;color:#aaa;font-size:12px;}
 .tab.active{color:#111;background:#00e676;border-color:#00e676;}
 .diff-bad{color:#ff8a8a;font-weight:bold;}
 .diff-ok{color:#00e676;}
+.chg-badge{color:#ffb84d;font-weight:bold;}
+.chg-gone{color:#ff8a8a;font-weight:bold;}
 </style>
 </head>
 <body>
@@ -48,6 +50,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div class="toolbar">
 <select id="dateInput"></select>
 <select id="deptSelect"><option value="">전체 부서</option></select>
+<select id="whSelect"><option value="">전체 창고</option></select>
 <button class="btn-export" id="refreshBtn">🔄 새로고침</button>
 <button class="btn-export" id="exportBtn">📥 다운로드</button>
 </div>
@@ -55,7 +58,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div id="content"><div class="empty">불러오는 중...</div></div>
 
 <script type="module">
-import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText } from "./common.js?v=8";
+import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, addDays, loadStockExact, buildQtyChangeMap, qtyChangeText, DEPARTMENTS_W, makeDeptPicker, effDept } from "./common.js?v=10";
 renderNavbar("progress");
 
 
@@ -66,6 +69,14 @@ const LOG_COL = "scan_log";
 const dateInput = document.getElementById("dateInput");
 const deptSelect = document.getElementById("deptSelect");
 const content = document.getElementById("content");
+
+// 부서·창고 필터는 체크박스로 여러 개를 함께 고름 (실사현황/차이조회와 같은 방식).
+// 아무것도 체크하지 않으면 전체. 품명에 "_대기"가 있는 LOT은 effDept() 기준 "대기 품목"으로 묶인다.
+const deptPick = makeDeptPicker(deptSelect, DEPARTMENTS_W, () => render());
+const whPick = makeDeptPicker(document.getElementById("whSelect"), [], () => render(), { allLabel: "전체 창고", unit: "창고" });
+function filteredMasterRows(){
+    return masterRows.filter(r => deptPick.has(effDept(r)) && whPick.has(r.warehouse || ""));
+}
 
 let currentView = 'unchecked';
 let masterDate = null;
@@ -79,17 +90,6 @@ function esc(s){
     return s.toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 
-// 성능 개선: 부서는 lot_daily_snapshot.py의 classify_department()가 만드는 고정된 값들이라
-// 매번 전체 컬렉션을 긁어서 알아낼 필요 없이 목록을 그대로 씀
-const DEPARTMENTS = ["1F(가공생산)", "2F(검사/포장)", "미분류", "영업", "외주", "자재", "주조", "청우"];
-function loadDepartments(){
-    DEPARTMENTS.forEach(d => {
-        const opt = document.createElement("option");
-        opt.value = d; opt.textContent = d;
-        deptSelect.appendChild(opt);
-    });
-}
-
 function friendlyErrorMessage(e){
     const msg = ((e && e.code) || (e && e.message) || '').toString().toLowerCase();
     if (msg.includes('resource-exhausted') || msg.includes('quota') || msg.includes('429')){
@@ -99,6 +99,10 @@ function friendlyErrorMessage(e){
 }
 
 let stockInfo = null;
+let nextStockInfo = null;   // 다음 날 스냅샷 (읽기 전용 비교용, 과거 데이터는 수정하지 않음)
+let nextDateStr = "";
+let qtyChanges = new Map(); // lot_no -> 다음 날 수량·상태 변동 (미확인 LOT 전용 표시용)
+let hasNextStock = false;
 async function loadData(){
     content.innerHTML = '<div class="empty">불러오는 중...</div>';
     try {
@@ -107,6 +111,15 @@ async function loadData(){
         masterDate = stockInfo.uploadDate;
         // 실사불가 상태(CHK_TYPE) LOT 은 실사 대상에서 제외 (스캔 화면의 진행바/마감 대상과 동일 기준)
         masterRows = stockInfo.rows.filter(r => r.chk_type !== '실사불가 상태');
+        whPick.setItems(Array.from(new Set(masterRows.map(r => r.warehouse).filter(Boolean))).sort());
+
+        // 다음 날 변동 비교: 기준일 이후의 변화만 본다. 다음 날 재고가 정확히 없으면 비교하지 않음.
+        nextDateStr = addDays(dateInput.value, 1);
+        try {
+            nextStockInfo = await loadStockExact(nextDateStr, "last");
+            const built = buildQtyChangeMap(masterRows, nextStockInfo);
+            qtyChanges = built.map; hasNextStock = built.hasNext;
+        } catch(e){ console.error("다음 날 재고 비교 실패(변동 표시 없이 계속)", e); nextStockInfo = null; qtyChanges = new Map(); hasNextStock = false; }
 
         const logSnap = await fetchAll(() => sb.from(LOG_COL).select('*').eq('scan_date', dateInput.value));
         dateLogs = [];
@@ -174,8 +187,7 @@ function render(){
         content.innerHTML = roundInfoHtml() + '<div class="empty">이 날짜에 비교할 재고가 없어 진행률을 계산할 수 없습니다.<br>스캔 기록은 기록조회에서 볼 수 있습니다.</div>';
         return;
     }
-    const dept = deptSelect.value;
-    const filteredMaster = masterRows.filter(r => !dept || r.department === dept);
+    const filteredMaster = filteredMasterRows();
 
     const agg = aggregateLogs();
     const unchecked = filteredMaster.filter(r => !isDone(r, agg));
@@ -197,6 +209,8 @@ function render(){
     const total = filteredMaster.length;
     const checked = total - unchecked.length;
     const percent = total > 0 ? Math.round(checked / total * 100) : 0;
+    // 미확인 LOT 중 다음 날 수량·상태가 바뀐 것만 따로 모음 (과거 스냅샷은 건드리지 않고 조회만으로 비교)
+    const changed = unchecked.filter(r => qtyChanges.has(r.lot_no));
 
     let html = roundInfoHtml() + `
     <div class="progress-box">
@@ -204,20 +218,27 @@ function render(){
         <div class="progress-bar-bg"><div class="progress-bar-fill" style="width:${percent}%;"></div></div>
         <div class="percent-label">${percent}%</div>
         <div class="master-note">1F·청우는 같은 LOT 을 나눠 입력한 수량을 합산하고, 누적이 전산수량 이상일 때 확인 완료로 봅니다.</div>
+        <div class="master-note">${hasNextStock ? `다음 날(${esc(nextDateStr)}) 마지막 실행분과 비교: 미확인 중 수량·상태 변동 <b style="color:#ffb84d;">${changed.length}</b>건 (과거 데이터는 수정하지 않음)` : `다음 날(${esc(nextDateStr)}) 재고가 없어 변동 비교를 할 수 없습니다.`}</div>
     </div>
     <div class="tabs">
         <div class="tab ${currentView==='unchecked'?'active':''}" data-view="unchecked">🔲 미확인 (${unchecked.length})</div>
+        <div class="tab ${currentView==='changed'?'active':''}" data-view="changed">⚠️ 미확인+변동 (${changed.length})</div>
         <div class="tab ${currentView==='checked'?'active':''}" data-view="checked">✅ 확인됨 (${checkedList.length})</div>
     </div>
     `;
 
-    if (currentView === 'unchecked'){
-        if (!unchecked.length){
-            html += '<div class="empty">🎉 이 날짜 기준으로 모든 LOT 확인이 완료됐습니다.</div>';
+    if (currentView === 'unchecked' || currentView === 'changed'){
+        const list = currentView === 'changed' ? changed : unchecked;
+        if (!list.length){
+            html += currentView === 'changed'
+                ? `<div class="empty">${hasNextStock ? '미확인 LOT 중 다음 날 수량·상태가 바뀐 건이 없습니다.' : '다음 날 재고가 없어 변동 비교를 할 수 없습니다.'}</div>`
+                : '<div class="empty">🎉 이 날짜 기준으로 모든 LOT 확인이 완료됐습니다.</div>';
         } else {
-            html += '<div class="scroll-wrap"><table><thead><tr><th>#</th><th>LOT NO</th><th>부서</th><th>품번</th><th>품명</th><th>LOT상태</th><th>수량</th><th>누적 확인</th><th>창고</th></tr></thead><tbody>';
-            unchecked.forEach((r,i) => {
-                html += `<tr><td>${i+1}</td><td>${esc(r.lot_no)}</td><td>${esc(r.department||'-')}${r.subcontract_type?' ('+esc(r.subcontract_type)+')':''}</td><td>${esc(r.item_no)}</td><td>${esc(r.item_name)}</td><td>${esc(statusText(r))}</td><td>${esc(r.qty)} ${esc(r.unit)}</td><td>${agg.countByLot[r.lot_no] ? '<b style="color:#c792ea;">'+esc(agg.sumByLot[r.lot_no])+'</b> / '+esc(r.qty)+' ('+agg.countByLot[r.lot_no]+'회)' : '-'}</td><td>${esc(r.warehouse||'-')}</td></tr>`;
+            html += '<div class="scroll-wrap"><table><thead><tr><th>#</th><th>LOT NO</th><th>부서</th><th>품번</th><th>품명</th><th>LOT상태</th><th>수량</th><th>누적 확인</th><th>창고</th><th>다음 날 변동</th></tr></thead><tbody>';
+            list.forEach((r,i) => {
+                const ch = qtyChanges.get(r.lot_no);
+                const chCell = ch ? `<span class="${ch.disappeared ? 'chg-gone' : 'chg-badge'}">${esc(qtyChangeText(ch))}</span>` : '-';
+                html += `<tr><td>${i+1}</td><td>${esc(r.lot_no)}</td><td>${esc(r.department||'-')}${r.subcontract_type?' ('+esc(r.subcontract_type)+')':''}</td><td>${esc(r.item_no)}</td><td>${esc(r.item_name)}</td><td>${esc(statusText(r))}</td><td>${esc(r.qty)} ${esc(r.unit)}</td><td>${agg.countByLot[r.lot_no] ? '<b style="color:#c792ea;">'+esc(agg.sumByLot[r.lot_no])+'</b> / '+esc(r.qty)+' ('+agg.countByLot[r.lot_no]+'회)' : '-'}</td><td>${esc(r.warehouse||'-')}</td><td>${chCell}</td></tr>`;
             });
             html += '</tbody></table></div>';
         }
@@ -259,15 +280,15 @@ function render(){
 }
 
 function buildExportRows(){
-    const dept = deptSelect.value;
-    const filteredMaster = masterRows.filter(r => !dept || r.department === dept);
+    const filteredMaster = filteredMasterRows();
     const agg = aggregateLogs();
 
-    const rows = [['#','확인여부','LOT NO','부서','외주구분','품번','품명','LOT상태','시스템수량','단위','창고','확인시각','확인자','확인부서','실제수량','차이','입력횟수']];
+    const rows = [['#','확인여부','LOT NO','부서','외주구분','품번','품명','LOT상태','시스템수량','단위','창고','확인시각','확인자','확인부서','실제수량','차이','입력횟수','다음날수량','다음날변동']];
 
     filteredMaster.forEach((r, i) => {
         const latest = agg.latestByLot[r.lot_no];
         const d = latest ? diffOf(r, agg) : null;
+        const ch = qtyChanges.get(r.lot_no);
         rows.push([
             i + 1,
             isDone(r, agg) ? '확인완료' : (latest ? '일부확인' : '미확인'),
@@ -278,7 +299,9 @@ function buildExportRows(){
             latest ? latest.scan_dept : '',
             latest ? agg.sumByLot[r.lot_no] : '',
             d !== null && d !== undefined ? d : '',
-            latest ? agg.countByLot[r.lot_no] : ''
+            latest ? agg.countByLot[r.lot_no] : '',
+            ch ? (ch.nextQty === null ? '' : ch.nextQty) : '',
+            ch ? qtyChangeText(ch) : ''
         ]);
     });
 
@@ -295,7 +318,6 @@ document.getElementById("exportBtn").onclick = () => {
 
 document.getElementById("refreshBtn").onclick = loadData;
 dateInput.addEventListener("change", loadData);
-deptSelect.addEventListener("change", render);
 
 async function initDates(selected){
     try {
@@ -303,7 +325,6 @@ async function initDates(selected){
         fillDateSelect(dateInput, dates, selected || roundDateKST(), "entry");   // 실사 기록이 있는 날짜만 목록으로 보여줌
     } catch(e){ console.error(e); fillDateSelect(dateInput, [], selected || roundDateKST(), "entry"); }
 }
-loadDepartments();
 initDates().then(loadData);
 
 let userPickedDate = false;

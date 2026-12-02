@@ -245,6 +245,77 @@ export async function loadStockForRound(date, runPick = "last") {
     return { uploadDate, runAt, exact: uploadDate === date, rows, byLot, runs };
 }
 
+// ===== 미확인 LOT 의 다음 날 수량·상태 변동 (읽기 전용 비교) =====
+// 원칙: 과거 스냅샷은 절대 수정하지 않는다. 이 도우미들은 SELECT만 하고,
+// 기준일 스냅샷과 "그다음 날짜" 스냅샷을 비교해 표시용으로만 쓴다.
+// 기준일 이후의 변화만 보여주고, 기준일 자체의 과거 데이터는 손대지 않는다.
+// 다음 날 재고가 그 날짜에 정확히 없으면 비교하지 않는다 (이전 날짜로 대체하지 않음).
+export async function loadStockExact(date, runPick = "last") {
+    const { data: top, error } = await sb.from("stock").select("upload_date").eq("upload_date", date).limit(1);
+    if (error) throw error;
+    if (!top || !top.length) return { uploadDate: null, runAt: "", exact: false, rows: [], byLot: {}, runs: [] };
+    const snap = await fetchAll(() => sb.from("stock").select("*").eq("upload_date", date));
+    const key = r => r.run_at || r.uploaded_at || "";
+    const byLot = {};
+    snap.forEach(d => { const r = d.data(), ex = byLot[r.lot_no]; if (!ex || key(r) > key(ex)) byLot[r.lot_no] = r; });
+    const cnt = {}; snap.forEach(d => { const k = key(d.data()); if (k) cnt[k] = (cnt[k] || 0) + 1; });
+    const runs = Object.keys(cnt).sort().map(k => ({ key: k, n: cnt[k] }));
+    let runAt = "";
+    if (runs.length){
+        if (runPick === "first") runAt = runs[0].key;
+        else if (runPick !== "last" && cnt[runPick]) runAt = runPick;
+        else runAt = runs[runs.length - 1].key;
+    }
+    let rows;
+    if (runAt){ const m = {}; snap.forEach(d => { const r = d.data(); if (key(r) === runAt) m[r.lot_no] = r; }); rows = Object.values(m); }
+    else rows = Object.values(byLot);
+    return { uploadDate: date, runAt, exact: true, rows, byLot, runs };
+}
+
+export function stockStatusKey(r) {
+    if (!r) return "";
+    const a = (r.lot_status || "").toString().trim(), b = (r.lot_substatus || "").toString().trim();
+    return a ? (b && b !== a ? a + " / " + b : a) : (b || "");
+}
+const _qtyNum = v => (v === null || v === undefined || v === "" || !isFinite(Number(v))) ? null : Number(v);
+// 기준 행(prev)과 다음 날 행(next)을 비교. 변화가 없으면 null.
+// disappeared: 다음 날 목록에서 아예 사라진 경우 (전량 소진/이동 등으로 재고에 없음).
+export function qtyChangeOf(prev, next) {
+    if (!prev) return null;
+    const prevQty = _qtyNum(prev.qty);
+    const prevStatus = stockStatusKey(prev);
+    if (!next) return { prevQty, nextQty: null, diff: prevQty === null ? null : -prevQty, disappeared: true, statusChanged: false, prevStatus, nextStatus: "" };
+    const nextQty = _qtyNum(next.qty);
+    const nextStatus = stockStatusKey(next);
+    const diff = (prevQty !== null && nextQty !== null) ? nextQty - prevQty : null;
+    const statusChanged = prevStatus !== nextStatus;
+    if (diff === 0 && !statusChanged) return null;
+    if (diff === null && !statusChanged) return null;
+    return { prevQty, nextQty, diff, disappeared: false, statusChanged, prevStatus, nextStatus };
+}
+// 기준 행 목록과 다음 날 스냅샷(loadStockExact 결과)으로 변동 맵을 만든다.
+// 다음 날 스냅샷이 정확히 없으면 빈 맵을 돌려준다 (이전 날짜로 대체하지 않음).
+export function buildQtyChangeMap(prevRows, nextInfo) {
+    const map = new Map();
+    if (!nextInfo || !nextInfo.exact || !nextInfo.rows) return { map, hasNext: false };
+    const nextByLot = {};
+    nextInfo.rows.forEach(r => { nextByLot[r.lot_no] = r; });
+    (prevRows || []).forEach(prev => {
+        const ch = qtyChangeOf(prev, nextByLot[prev.lot_no] || null);
+        if (ch) map.set(prev.lot_no, ch);
+    });
+    return { map, hasNext: true };
+}
+export function qtyChangeText(ch) {
+    if (!ch) return "-";
+    const f = v => (v === null || v === undefined) ? "-" : v.toLocaleString("ko-KR");
+    if (ch.disappeared) return `사라짐 (${f(ch.prevQty)} → -)`;
+    const diffTxt = (ch.diff === null || ch.diff === 0) ? "" : ` (${ch.diff > 0 ? "+" : ""}${f(ch.diff)})`;
+    let t = `${f(ch.prevQty)} → ${f(ch.nextQty)}${diffTxt}`;
+    if (ch.statusChanged) t += ` · 상태: ${ch.prevStatus || "-"} → ${ch.nextStatus || "-"}`;
+    return t;
+}
+
 // 화면 위에 보여줄 '비교한 재고' 안내 문구 (⚠️ 로 시작하면 경고)
 export function stockInfoText(date, st) {
     if (!st || !st.uploadDate) return "⚠️ 이 날짜에 비교할 재고가 없습니다 (재고는 100일이 지나면 삭제됩니다)";
