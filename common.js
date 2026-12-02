@@ -38,11 +38,87 @@ export const isExcludedItem = r => !!r && _excludeSet.has(_normItem(r.item_no));
 //   false : 입력이 한 번이라도 있으면 확인됨으로 본다 ('분할 진행'은 참고용으로만 따로 보여줌)
 export const SPLIT_PENDING = false;
 
+// ===== 부서 수동 변경 (dept_override) =====
+// 부서는 원래 창고·비고(MES)에서 자동 분류되지만, 잘못 분류된 LOT은 표에서 직접 바꿀 수 있다.
+// 바꾼 값은 과거 재고 스냅샷(stock)을 고치는 게 아니라 별도 표 dept_override(LOT별 1행)에 저장한다.
+// 그래서 과거 스냅샷은 그대로 두고, 화면에서만 바뀐 부서로 보인다. '자동'으로 되돌리면 행을 지워 원래 분류로 돌아간다.
+// dept_override 표가 없으면 조용히 무시하고(변경 시도시 안내), SQL은 dept_override.sql을 Supabase에서 실행한다.
+const _deptOverrides = new Map();
+export let deptOverrideUnavailable = false;
+export const deptOverrideOf = r => (r && r.lot_no && _deptOverrides.has(r.lot_no)) ? _deptOverrides.get(r.lot_no) : null;
+export const deptOverrideCount = () => _deptOverrides.size;
+export async function loadDeptOverrides() {
+    try {
+        const { data, error } = await sb.from("dept_override").select("lot_no,department");
+        if (error) throw error;
+        _deptOverrides.clear();
+        (data || []).forEach(r => { if (r.lot_no && r.department) _deptOverrides.set(r.lot_no, r.department); });
+        deptOverrideUnavailable = false;
+    } catch (e) {
+        console.error("dept_override 조회 실패(부서 수동변경 없이 계속)", e);
+        deptOverrideUnavailable = true;
+    }
+}
+export async function saveDeptOverride(lotNo, dept) {
+    if (deptOverrideUnavailable) return { ok: false, missing: true };
+    try {
+        if (!dept) {
+            const { error } = await sb.from("dept_override").delete().eq("lot_no", lotNo);
+            if (error) throw error;
+            _deptOverrides.delete(lotNo);
+        } else {
+            const { error } = await sb.from("dept_override").upsert({ lot_no: lotNo, department: dept, updated_at: kstNow() }, { onConflict: "lot_no" });
+            if (error) throw error;
+            _deptOverrides.set(lotNo, dept);
+        }
+        return { ok: true };
+    } catch (e) {
+        console.error("dept_override 저장 실패", e);
+        return { ok: false, error: e };
+    }
+}
+// 부서별 건수 요약: 지금 표의 행을 부서(+외주구분 자체/청우)별로 묶어 "1F(가공생산) (자체) 92건 · ..."처럼 만든다.
+// 화면 위쪽 요약과 엑셀 '확인' 시트에 같은 문자열을 넣어, 웹 건수와 다운로드 건수를 바로 비교할 수 있게 한다.
+export function deptSummaryText(list) {
+    const m = new Map();
+    (list || []).forEach(r => {
+        const k = effDept(r) + (r.subcontract_type ? " (" + r.subcontract_type + ")" : "");
+        m.set(k, (m.get(k) || 0) + 1);
+    });
+    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0], "ko")).map(([k, n]) => `${k} ${n}건`).join(" · ") || "없음";
+}
+
 // ★ 품명에 "_대기" 가 들어간 품목은 원래 부서에서 빼고 "대기 품목" 이라는 별도 부서로 따로 모아서 봅니다.
+// (수동 부서 변경이 있으면 그 값을 먼저 쓴다.)
 export const WAIT_DEPT = "대기 품목";
 export const isWaitingItem = r => !!r && (r.item_name === null || r.item_name === undefined ? "" : r.item_name.toString()).indexOf("_대기") >= 0;
-export const effDept = r => isWaitingItem(r) ? WAIT_DEPT : ((r && r.department) || "");
+export const effDept = r => deptOverrideOf(r) || (isWaitingItem(r) ? WAIT_DEPT : ((r && r.department) || ""));
 export const DEPARTMENTS_W = DEPARTMENTS.concat([WAIT_DEPT]);
+
+// 부서 변경 셀: <select>로 '자동(원래 부서)' 또는 부서를 고른다. 수동 변경된 행은 ✎ 표시가 붙는다.
+// 사용법: 표 셀에 deptSelectHtml(r) + 외주구분을 넣고, render 뒤 bindDeptSelects(()=>render())를 부른다.
+// 저장 실패(표 없음/권한) 시 안내하고 원래대로 되돌린다. 과거 스냅샷은 건드리지 않는다.
+export function deptSelectHtml(r) {
+    const auto = (r && r.department) || "";
+    const ov = deptOverrideOf(r);
+    const opts = `<option value="">자동: ${esc(auto || "(없음)")}</option>` + DEPARTMENTS_W.map(d => `<option value="${esc(d)}"${ov === d ? " selected" : ""}>${esc(d)}</option>`).join("");
+    return `<select class="dept-sel" data-lot="${esc(r.lot_no || "")}" title="부서 변경 (자동으로 되돌리면 원래 분류)">${opts}</select>${ov ? ' <span title="수동으로 바꾼 부서">✎</span>' : ""}`;
+}
+export function bindDeptSelects(onSaved) {
+    document.querySelectorAll(".dept-sel").forEach(sel => {
+        sel.onchange = async () => {
+            const lot = sel.dataset.lot, dept = sel.value || null;
+            const res = await saveDeptOverride(lot, dept);
+            if (!res.ok) {
+                if (res.missing) alert("부서 변경 표(dept_override)가 없습니다. dept_override.sql을 Supabase SQL 편집기에서 실행한 뒤 다시 시도해 주세요.");
+                else alert("부서 변경을 저장하지 못했습니다. Supabase dept_override 표의 권한을 확인해 주세요.");
+                if (onSaved) onSaved();
+                return;
+            }
+            if (onSaved) onSaved();
+        };
+    });
+}
 
 // 여러 부서를 체크로 골라서 합쳐 보는 선택창 (기존 <select> 를 숨기고 그 자리에 버튼을 만듦)
 //  - 아무것도 체크하지 않으면 전체 부서. picker.has(부서명) 으로 지금 선택에 포함되는지 확인.
