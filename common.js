@@ -58,7 +58,11 @@ export function makeDeptPicker(sel, depts, onChange, opt = {}){
             ".dept-pick-panel .sep{border-top:1px solid #444;margin-top:4px;padding-top:9px;color:#ffb84d;font-weight:bold;}" +
             ".dept-pick-search{position:sticky;top:0;z-index:2;width:100%;box-sizing:border-box;padding:7px 10px;margin:0 0 4px;background:#111;color:#eee;border:1px solid #444;border-radius:6px;font-size:13px;}" +
             ".dept-pick-foot{display:flex;gap:6px;padding:6px 4px 2px;border-top:1px solid #333;margin-top:4px;}" +
-            ".dept-pick-foot button{flex:1;padding:6px;background:#222;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;cursor:pointer;}";
+            ".dept-pick-foot button{flex:1;padding:6px;background:#222;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;cursor:pointer;}" +
+            ".ft-chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;}" +
+            ".ft-chips .ft-label{font-size:12px;color:#888;}" +
+            ".ft-chip{padding:5px 10px;background:#1c1c1c;color:#eee;border:1px solid #444;border-radius:999px;font-size:12px;cursor:pointer;}" +
+            ".ft-chip.active{background:#0b3d5c;border-color:#4fc3ff;color:#fff;font-weight:bold;}";
         document.head.appendChild(st);
     }
     sel.style.display = "none";
@@ -85,13 +89,21 @@ export function makeDeptPicker(sel, depts, onChange, opt = {}){
     clearBtn.addEventListener("click", e => { e.stopPropagation(); chosen.clear(); label(); buildList(); onChange(); });
     closeBtn.addEventListener("click", e => { e.stopPropagation(); panel.style.display = "none"; });
     const chosen = new Set();
+    let countsFn = opt.counts || null; // () => Map(값 -> 건수). 있으면 건수를 표시하고 0건(선택된 값 제외)은 목록에서 숨긴다.
+    const getCounts = () => { try { return countsFn ? countsFn() : null; } catch(e){ console.error("필터 건수 계산 실패", e); return null; } };
     const label = () => { btn.textContent = (chosen.size === 0 ? allLabel : chosen.size === 1 ? Array.from(chosen)[0] : chosen.size + "개 " + unit) + " ▾"; };
     const buildList = () => {
         const q = query;
-        const shown = items.filter(d => !q || d.toString().toLowerCase().indexOf(q) >= 0);
+        const counts = getCounts();
+        const countOf = d => { if (!counts) return null; if (counts instanceof Map) return counts.get(d) || 0; return counts[d] || 0; };
+        const shown = items.filter(d => {
+            if (q && d.toString().toLowerCase().indexOf(q) < 0) return false;
+            const n = countOf(d);
+            return n === null || n > 0 || chosen.has(d); // 0건은 숨김 (단, 이미 고른 값은 해제할 수 있게 남김)
+        });
         listEl.innerHTML = `<label><input type="checkbox" data-all${chosen.size === 0 ? " checked" : ""}> (전체)</label>` +
-            shown.map(d => `<label${d === WAIT_DEPT ? ' class="sep"' : ""}><input type="checkbox" value="${esc(d)}"${chosen.has(d) ? " checked" : ""}> ${esc(d)}</label>`).join("") +
-            (items.length && !shown.length ? `<div style="padding:8px 12px;color:#888;font-size:13px;">검색 결과가 없습니다.</div>` : "");
+            shown.map(d => { const n = countOf(d); return `<label${d === WAIT_DEPT ? ' class="sep"' : ""}><input type="checkbox" value="${esc(d)}"${chosen.has(d) ? " checked" : ""}> ${esc(d)}${n === null ? "" : " (" + n + ")"}</label>`; }).join("") +
+            (items.length && !shown.length ? `<div style="padding:8px 12px;color:#888;font-size:13px;">${counts ? "조건에 맞는 값이 없습니다." : "검색 결과가 없습니다."}</div>` : "");
         listEl.querySelectorAll("input").forEach(cb => {
             cb.onchange = () => {
                 if (cb.hasAttribute("data-all")) chosen.clear();
@@ -113,7 +125,12 @@ export function makeDeptPicker(sel, depts, onChange, opt = {}){
     };
     document.addEventListener("click", e => { if (!panel.contains(e.target) && e.target !== btn) panel.style.display = "none"; });
     label();
-    return { has: d => chosen.size === 0 || chosen.has(d), size: () => chosen.size, setItems: list => { items = list.slice(); if (panel.style.display !== "none") build(); } };
+    const sync = () => { label(); buildList(); onChange(); };
+    return { has: d => chosen.size === 0 || chosen.has(d), size: () => chosen.size, values: () => Array.from(chosen),
+        setItems: list => { items = list.slice(); if (panel.style.display !== "none") build(); },
+        setCounts: fn => { countsFn = fn; },
+        toggle: d => { if (chosen.has(d)) chosen.delete(d); else chosen.add(d); sync(); },
+        clear: () => { chosen.clear(); sync(); } };
 }
 
 // d.data() 형태로 읽을 수 있게 감싸는 도우미 (기존 코드 호환용)

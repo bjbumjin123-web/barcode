@@ -66,7 +66,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 <div id="content"></div>
 
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, DEPARTMENTS_W, makeDeptPicker, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, lotStatusTokens, matchesTypePick } from "./common.js?v=12";
+import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, DEPARTMENTS_W, makeDeptPicker, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, lotStatusTokens, matchesTypePick } from "./common.js?v=13";
 renderNavbar("round");
 
 const LOG_COL = "scan_log";
@@ -301,6 +301,13 @@ function filtered(){
         return true;
     });
 }
+// 필터 목록 건수: 각 필터는 자기 자신을 제외한 나머지 필터가 걸린 행을 기준으로 센다. 0건인 값은 목록에서 숨긴다.
+const countBy = (rows, keyFn) => { const m = new Map(); rows.forEach(r => { keyFn(r).forEach(k => { if (k) m.set(k, (m.get(k) || 0) + 1); }); }); return m; };
+const rowsWithout = skip => { const q = qInput.value.trim().toLowerCase(); return allItems.filter(e => (skip === "dept" || deptPick.has(effDept(e))) && (skip === "wh" || whPick.has(e.warehouse || "")) && (skip === "type" || matchesTypePick(e, typePick)) && (skip === "item" || itemPick.has(e.item_name || "")) && (!q || (e.lot_no + " " + e.item_no + " " + e.item_name).toLowerCase().indexOf(q) >= 0)); };
+deptPick.setCounts(() => countBy(rowsWithout("dept"), e => [effDept(e)]));
+whPick.setCounts(() => countBy(rowsWithout("wh"), e => [e.warehouse || ""]));
+typePick.setCounts(() => countBy(rowsWithout("type"), e => lotStatusTokens(e)));
+itemPick.setCounts(() => countBy(rowsWithout("item"), e => [e.item_name || ""]));
 
 // ===== 열 제목을 눌러 정렬 (오름차순 ▲ → 내림차순 ▼ → 원래 순서) =====
 let sortLabel = "", sortDir = 0;
@@ -479,13 +486,22 @@ function render(){
     summary.innerHTML = s;
 
     const rows = view === "outside" ? [] : sortRows(list[view].slice().sort(VIEWS[view].sort));
+    // 표 바로 위 유형 칩: 유형 필터를 제외한 나머지 조건을 만족하는 이 표의 행만 세어 보여준다. 0건인 유형은 안 뜨고(고른 값 제외), 칩을 누르면 바로 고르고/푼다.
+    let typeChipsHtml = "";
+    if (hasStock && (view === "unchecked" || view === "changed")){
+        const q = qInput.value.trim().toLowerCase();
+        const baseBeforeType = allItems.filter(e => deptPick.has(effDept(e)) && whPick.has(e.warehouse || "") && itemPick.has(e.item_name || "") && (!q || (e.lot_no + " " + e.item_no + " " + e.item_name).toLowerCase().indexOf(q) >= 0)).filter(VIEWS[view].pick);
+        const chipCounts = countBy(baseBeforeType, e => lotStatusTokens(e));
+        const chipTokens = Array.from(new Set([...chipCounts.keys(), ...typePick.values()])).sort((a, b) => a.localeCompare(b, "ko"));
+        if (chipTokens.length) typeChipsHtml = `<div class="ft-chips"><span class="ft-label">유형:</span><button type="button" class="ft-chip${typePick.size() === 0 ? " active" : ""}" data-all="1">전체</button>${chipTokens.map(t => `<button type="button" class="ft-chip${typePick.size() > 0 && typePick.has(t) ? " active" : ""}" data-type="${esc(t)}">${esc(t)} (${chipCounts.get(t) || 0})</button>`).join("")}</div>`;
+    }
     let html = "";
     if (view === "outside"){
         html = outsideHtml(sortRows(outs.slice()));
     } else if (!rows.length){
-        html = `<div class="empty">${view === "unchecked" ? "🎉 이 날짜 기준으로 미확인 LOT이 없습니다." : view === "changed" ? (hasNextStock ? "미확인 LOT 중 수량·상태가 바뀐 건이 없습니다. (확인된 LOT은 이 목록에 나오지 않습니다.)" : "비교 대상 재고가 없어 변동 비교를 할 수 없습니다.") : "해당하는 LOT이 없습니다."}</div>`;
+        html = typeChipsHtml + `<div class="empty">${view === "unchecked" ? "🎉 이 날짜 기준으로 미확인 LOT이 없습니다." : view === "changed" ? (hasNextStock ? "미확인 LOT 중 수량·상태가 바뀐 건이 없습니다. (확인된 LOT은 이 목록에 나오지 않습니다.)" : "비교 대상 재고가 없어 변동 비교를 할 수 없습니다.") : "해당하는 LOT이 없습니다."}</div>`;
     } else if (view === "unchecked" || view === "changed"){
-        html = `<div class="scroll-wrap"><table><thead><tr><th>#</th><th>LOT NO</th><th>부서</th><th>품번</th><th>품명</th><th>LOT상태</th><th>수량</th><th>누적 확인</th><th>창고</th><th>${cmpMode === "latest" ? "최신 변동" : "다음 날 변동"}</th></tr></thead><tbody>`;
+        html = typeChipsHtml + `<div class="scroll-wrap"><table><thead><tr><th>#</th><th>LOT NO</th><th>부서</th><th>품번</th><th>품명</th><th>LOT상태</th><th>수량</th><th>누적 확인</th><th>창고</th><th>${cmpMode === "latest" ? "최신 변동" : "다음 날 변동"}</th></tr></thead><tbody>`;
         rows.forEach((e, i) => {
             const chCell = e.qtyChange ? `<span class="${e.qtyChange.disappeared ? "chg-gone" : "chg-badge"}">${esc(qtyChangeText(e.qtyChange))}</span>` : "-";
             html += `<tr><td>${i + 1}</td><td>${esc(e.lot_no)}</td><td>${esc(e.department || "-")}${e.subcontract_type ? " (" + esc(e.subcontract_type) + ")" : ""}</td><td>${esc(e.item_no || "-")}</td><td>${esc(e.item_name || "-")}</td><td>${esc(statusText(e))}</td>` +
@@ -510,6 +526,7 @@ function render(){
     decorateSort();
     bindOutside();
     document.querySelectorAll(".chip").forEach(c => { c.onclick = () => { currentView = c.dataset.view; sortLabel = ""; sortDir = 0; render(); }; });
+    document.querySelectorAll(".ft-chip").forEach(c => { c.onclick = () => { if (c.hasAttribute("data-all")) typePick.clear(); else typePick.toggle(c.dataset.type); }; });
 }
 
 // 엑셀: '전체'(미확인 포함 모든 LOT, 상태 열 포함) + 부족/초과/분할 진행/전산수량 없음 시트

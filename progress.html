@@ -61,7 +61,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div id="content"><div class="empty">불러오는 중...</div></div>
 
 <script type="module">
-import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, DEPARTMENTS_W, makeDeptPicker, effDept, lotStatusTokens, matchesTypePick } from "./common.js?v=12";
+import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, DEPARTMENTS_W, makeDeptPicker, effDept, lotStatusTokens, matchesTypePick } from "./common.js?v=13";
 renderNavbar("progress");
 
 
@@ -82,6 +82,13 @@ const itemPick = makeDeptPicker(document.getElementById("itemSelect"), [], () =>
 function filteredMasterRows(){
     return masterRows.filter(r => deptPick.has(effDept(r)) && whPick.has(r.warehouse || "") && matchesTypePick(r, typePick) && itemPick.has(r.item_name || ""));
 }
+// 필터 목록 건수: 각 필터는 자기 자신을 제외한 나머지 필터가 걸린 행을 기준으로 센다. 0건인 값은 목록에서 숨긴다.
+const countBy = (rows, keyFn) => { const m = new Map(); rows.forEach(r => { keyFn(r).forEach(k => { if (k) m.set(k, (m.get(k) || 0) + 1); }); }); return m; };
+const rowsWithout = skip => masterRows.filter(r => (skip === "dept" || deptPick.has(effDept(r))) && (skip === "wh" || whPick.has(r.warehouse || "")) && (skip === "type" || matchesTypePick(r, typePick)) && (skip === "item" || itemPick.has(r.item_name || "")));
+deptPick.setCounts(() => countBy(rowsWithout("dept"), r => [effDept(r)]));
+whPick.setCounts(() => countBy(rowsWithout("wh"), r => [r.warehouse || ""]));
+typePick.setCounts(() => countBy(rowsWithout("type"), r => lotStatusTokens(r)));
+itemPick.setCounts(() => countBy(rowsWithout("item"), r => [r.item_name || ""]));
 let cmpMode = 'next'; // next: 다음 날(D+1) 비교 / latest: 최신 재고 비교 — 둘 다 읽기 전용, 과거 스냅샷은 수정하지 않음
 const cmpSelect = document.getElementById("cmpSelect");
 
@@ -251,6 +258,13 @@ function render(){
 
     if (currentView === 'unchecked' || currentView === 'changed'){
         const list = currentView === 'changed' ? changed : unchecked;
+        // 표 바로 위 유형 칩: 유형 필터를 제외한 나머지 조건을 만족하는 이 표의 행만 세어 보여준다. 0건인 유형은 안 뜨고(고른 값 제외), 칩을 누르면 바로 고르고/푼다.
+        const baseBeforeType = masterRows.filter(r => deptPick.has(effDept(r)) && whPick.has(r.warehouse || "") && itemPick.has(r.item_name || "")).filter(r => !isDone(r, agg));
+        const chipBase = currentView === 'changed' ? baseBeforeType.filter(r => qtyChanges.has(r.lot_no)) : baseBeforeType;
+        const chipCounts = countBy(chipBase, r => lotStatusTokens(r));
+        const chipTokens = Array.from(new Set([...chipCounts.keys(), ...typePick.values()])).sort((a, b) => a.localeCompare(b, "ko"));
+        const typeChipsHtml = chipTokens.length ? `<div class="ft-chips"><span class="ft-label">유형:</span><button type="button" class="ft-chip${typePick.size() === 0 ? ' active' : ''}" data-all="1">전체</button>${chipTokens.map(t => `<button type="button" class="ft-chip${typePick.size() > 0 && typePick.has(t) ? ' active' : ''}" data-type="${esc(t)}">${esc(t)} (${chipCounts.get(t) || 0})</button>`).join("")}</div>` : "";
+        html += typeChipsHtml;
         if (!list.length){
             html += currentView === 'changed'
                 ? `<div class="empty">${hasNextStock ? (filtersActive ? '필터 조건 안에서는 바뀐 건이 없습니다. 전체를 확인하려면 모든 필터를 전체로 해제하세요.' : '미확인 LOT 중 수량·상태가 바뀐 건이 없습니다. (확인된 LOT은 이 목록에 나오지 않습니다.)') : '비교 대상 재고가 없어 변동 비교를 할 수 없습니다.'}</div>`
@@ -298,6 +312,9 @@ function render(){
 
     document.querySelectorAll('.tab').forEach(t => {
         t.onclick = () => { currentView = t.dataset.view; render(); };
+    });
+    document.querySelectorAll('.ft-chip').forEach(c => {
+        c.onclick = () => { if (c.hasAttribute('data-all')) typePick.clear(); else typePick.toggle(c.dataset.type); };
     });
 }
 
