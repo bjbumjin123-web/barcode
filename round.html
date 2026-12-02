@@ -114,7 +114,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
       <span id="rptStatus" style="font-size:12px;color:#ffb84d;"></span>
     </div>
     <div style="margin-bottom:8px;">
-      <div style="font-size:12px;color:#aaa;margin-bottom:4px;">부서 (여러 개 선택 · 기본 다 선택) <button type="button" id="rptDeptAll" style="padding:2px 8px;font-size:11px;">다 선택</button> <button type="button" id="rptDeptNone" style="padding:2px 8px;font-size:11px;">다 해제</button></div>
+      <div style="font-size:12px;color:#aaa;margin-bottom:4px;">부서 (여러 개 선택 · 기본: 2F·대기 품목 제외) <button type="button" id="rptDeptAll" style="padding:2px 8px;font-size:11px;">다 선택</button> <button type="button" id="rptDeptNone" style="padding:2px 8px;font-size:11px;">다 해제</button></div>
       <div id="rptDeptPick" style="display:flex;flex-wrap:wrap;gap:6px;font-size:12px;"><span style="color:#888;">보고서 만들기를 누르면 부서 목록이 나옵니다.</span></div>
     </div>
     <div id="reportBody"></div>
@@ -719,6 +719,9 @@ const rptDeptKey = m => deptGroupKey(m);
 const rptPct = (done, total) => total > 0 ? Math.round(done / total * 1000) / 10 : 0;
 let rptStats = null; // { d1, d2 } 각 날짜의 loadRoundStats 결과
 let rptSelected = new Set();
+// 기본 선택: 2F(검사/포장)와 대기 품목은 빼고 나머지를 고른다. '다 선택'을 누르면 전부 고른다.
+const rptDefaultSelected = keys => new Set(keys.filter(k => k.split(" (")[0] !== "2F(검사/포장)" && k !== "대기 품목"));
+
 
 // 하루치 회차 통계: 그날 첫 저장분 재고(기준일 아침 재고) + 그날 스캔 기록 + 다음 날 재고 비교.
 // 화면의 실사현황과 같은 기준이다 (실사불가 상태·제외 품목 제외, 대상 외 입력 연결 반영, 분할 진행은 따로 셈).
@@ -957,7 +960,7 @@ document.getElementById("buildReportBtn").onclick = async () => {
         const d1 = await loadRoundStats(d1s);
         const d2 = await loadRoundStats(d2s);
         rptStats = { d1, d2 };
-        rptSelected = new Set([...Object.keys(d1.depts), ...Object.keys(d2.depts)]);
+        rptSelected = rptDefaultSelected([...Object.keys(d1.depts), ...Object.keys(d2.depts)]);
         rptRenderDeptPick();
         rptRender();
         rptEls.status().textContent = (!d1.hasStock ? `날짜 1(${d1s}) 재고가 없습니다. ` : "") + (!d2.hasStock ? `날짜 2(${d2s}) 재고가 없습니다.` : "");
