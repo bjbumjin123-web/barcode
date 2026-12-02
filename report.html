@@ -216,6 +216,9 @@ const rptStatusCounts = (st, selected) => {
     selected.forEach(k => { const d = (st.statusByDept || {})[k]; if (d) Object.keys(d).forEach(sk => { m[sk] = (m[sk] || 0) + d[sk]; }); });
     return m;
 };
+// 미확인 부서별 한 줄 요약: 상태 건수 상위 1·2·3위를 "상태 N건"으로 나열한다.
+const rptTop3 = counts => Object.keys(counts || {}).sort((a, b) => (counts[b] || 0) - (counts[a] || 0)).slice(0, 3).map(k => `${k} ${counts[k]}건`);
+const rptTop3Cell = (n, counts) => n > 0 ? `${fmt(n)}건 · ` + (rptTop3(counts).join(" · ") || "-") : "-";
 
 // 그래프: 부서별 완료율 막대 2개(날짜 1 파랑 / 날짜 2 주황) + 상태별 건수 막대 2개
 const rptBarPair = (label, v1, w1, t1, v2, w2, t2) =>
@@ -271,6 +274,13 @@ function buildReportView(d1, d2, selected) {
         const a = sc1[k] || 0, b = sc2[k] || 0;
         h += rptBarPair(k, 0, a / maxSt * 100, a + "건", 0, b / maxSt * 100, b + "건");
     });
+    h += `<div class="rpt-sec">미확인 부서별 한 줄 요약 (상태 1·2·3위)</div><table class="rpt-table"><thead><tr><th>부서</th><th>날짜 1 미확인</th><th>날짜 2 미확인</th></tr></thead><tbody>`;
+    deptKeys.forEach(k => {
+        const a = d1.depts[k] || { unchecked: 0 }, b = d2.depts[k] || { unchecked: 0 };
+        const ca = (d1.statusByDept || {})[k] || {}, cb = (d2.statusByDept || {})[k] || {};
+        h += `<tr><td>${esc(k)}</td><td>${rptTop3Cell(a.unchecked, ca)}</td><td>${rptTop3Cell(b.unchecked, cb)}</td></tr>`;
+    });
+    h += `</tbody></table>`;
     h += `<div class="rpt-foot">※ 과거 재고 스냅샷은 수정하지 않고 조회만으로 비교했습니다. 분할 진행(1F·청우 누적 미달)은 조사 완료에 포함하지 않았습니다.</div></div>`;
     return h;
 }
@@ -295,6 +305,13 @@ function buildReportPlainText(d1, d2, selected) {
     L.push("미확인 상태별:");
     const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
     stKeys.slice(0, 8).forEach(k => L.push(`- ${k}: 날짜 1 ${sc1[k] || 0}건, 날짜 2 ${sc2[k] || 0}건`));
+    L.push("미확인 부서별 한 줄 요약 (상태 1·2·3위):");
+    sel.forEach(k => {
+        const a = d1.depts[k] || { unchecked: 0 }, b = d2.depts[k] || { unchecked: 0 };
+        const ca = (d1.statusByDept || {})[k] || {}, cb = (d2.statusByDept || {})[k] || {};
+        const t = c => { const x = rptTop3(c); return x.length ? x.join(", ") : "-"; };
+        L.push(`- ${k}: 날짜 1 미확인 ${a.unchecked}건 (${t(ca)}) → 날짜 2 미확인 ${b.unchecked}건 (${t(cb)})`);
+    });
     L.push(`※ 과거 스냅샷 수정 없음. 작성: ${kstNow()} (KST)`);
     return L.join("\n");
 }
@@ -318,6 +335,14 @@ function downloadReportExcel(d1, d2, selected) {
     rows.push(["미확인 LOT상태", "날짜1", "날짜2", "증감"]);
     const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
     stKeys.forEach(k => rows.push([k, sc1[k] || 0, sc2[k] || 0, (sc2[k] || 0) - (sc1[k] || 0)]));
+    rows.push([]);
+    rows.push(["미확인 부서별 한 줄 요약 (상태 1·2·3위)", "날짜1 미확인", "날짜1 1위", "날짜1 2위", "날짜1 3위", "날짜2 미확인", "날짜2 1위", "날짜2 2위", "날짜2 3위"]);
+    sel.forEach(k => {
+        const a = d1.depts[k] || { unchecked: 0 }, b = d2.depts[k] || { unchecked: 0 };
+        const ca = (d1.statusByDept || {})[k] || {}, cb = (d2.statusByDept || {})[k] || {};
+        const t3 = c => { const x = rptTop3(c); while (x.length < 3) x.push(""); return x; };
+        rows.push([k, a.unchecked].concat(t3(ca), [b.unchecked], t3(cb)));
+    });
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), "비교 보고서");
     const goneHeader = ["LOT NO", "부서", "품번", "품명", "기준수량", "구분", "기준상태", "바뀐 뒤 상태"];
