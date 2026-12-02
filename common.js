@@ -123,6 +123,8 @@ export async function saveDeptOverride(lotNo, dept) {
 // 부서 셀: 원래 부서(자동) + 바뀐 부서(수동) 중 화면에 쓸 값. 수동 변경이 있으면 수동 값을 쓴다.
 export const deptOf = r => deptOverrideOf(r) || ((r && r.department) || "");
 
+export const WAIT_DEPT = "대기 품목";
+
 // 부서 묶음 기준: 외주구분이 '청우'면 원래 부서가 1F여도 '청우'로 묶는다 (1F(가공생산) (청우) = 청우).
 // 그 외는 부서 + 외주구분으로 묶는다 (예: 1F(가공생산) (자체)).
 export const deptGroupKey = r => {
@@ -134,7 +136,12 @@ export const deptGroupKey = r => {
 };
 // 부서 표시 순서: 1F, 2F, 미분류, 영업, 외주, 자재, 주조, 청우, 대기 품목 순. 목록에 없는 값은 뒤에 가나다 순.
 export const DEPT_GROUP_ORDER = ["1F(가공생산)", "2F(검사/포장)", "미분류", "영업", "외주", "자재", "주조", "청우", WAIT_DEPT];
-export const deptGroupOrder = k => { const i = DEPT_GROUP_ORDER.indexOf(k); return i >= 0 ? i : DEPT_GROUP_ORDER.length; };
+export const deptGroupOrder = k => {
+    // 키가 "1F(가공생산) (자체)"처럼 외주구분 접미사가 붙어도 앞부분 부서명으로 순서를 정한다.
+    const base = String(k || "").split(" (")[0];
+    const i = DEPT_GROUP_ORDER.indexOf(base);
+    return i >= 0 ? i : DEPT_GROUP_ORDER.length;
+};
 
 // 부서별 건수 요약: 지금 표의 행을 부서(+외주구분 자체/청우)별로 묶어 "1F(가공생산) (자체) 92건 · ..."처럼 만든다.
 // 화면 위쪽 요약과 엑셀 '확인' 시트에 같은 문자열을 넣어, 웹 건수와 다운로드 건수를 바로 비교할 수 있게 한다.
@@ -149,7 +156,6 @@ export function deptSummaryText(list) {
 
 // ★ 품명에 "_대기" 가 들어간 품목은 원래 부서에서 빼고 "대기 품목" 이라는 별도 부서로 따로 모아서 봅니다.
 // (수동 부서 변경이 있으면 그 값을 먼저 쓴다.)
-export const WAIT_DEPT = "대기 품목";
 export const isWaitingItem = r => !!r && (r.item_name === null || r.item_name === undefined ? "" : r.item_name.toString()).indexOf("_대기") >= 0;
 export const effDept = r => deptOverrideOf(r) || (isWaitingItem(r) ? WAIT_DEPT : ((r && r.department) || ""));
 export const DEPARTMENTS_W = DEPARTMENTS.concat([WAIT_DEPT]);
