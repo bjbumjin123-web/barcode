@@ -320,7 +320,7 @@ function downloadReportExcel(d1, d2, selected) {
 
 // 기록 있는 날짜만 고른다: 수량 입력(entries)이 있는 날짜 중 목표 날짜와 같거나 그보다 이른 가장 최근 날짜.
 const pickRecordDate = (list, target) => {
-    const rec = (list || []).filter(x => x.entries > 0).map(x => x.date).sort().reverse();
+    const rec = (list || []).filter(x => (x.scans > 0 || x.entries > 0)).map(x => x.date).sort().reverse();
     if (rec.includes(target)) return target;
     const before = rec.filter(d => d <= target);
     return before[0] || rec[0] || target;
@@ -406,9 +406,9 @@ $("copyReportBtn").onclick = async () => {
     let dates = [];
     try { dates = await loadScanDates(); } catch (e) { console.error(e); }
     const d1 = pickRecordDate(dates, addDays(roundDateKST(), -1));
-    fillDateSelect($("rptDate1"), dates, d1, "entry");
+    fillDateSelect($("rptDate1"), dates, d1, "scan");
     const d2 = pickRecordDate(dates, addMonths($("rptDate1").value || d1, -1));
-    fillDateSelect($("rptDate2"), dates, d2, "entry");
+    fillDateSelect($("rptDate2"), dates, d2, "scan");
     buildReport();
 })();
 
