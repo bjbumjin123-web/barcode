@@ -391,3 +391,73 @@ export function stockInfoText(date, st) {
     const at = (st.runAt || st.uploadDate).slice(5, 16);
     return st.exact ? `📦 비교한 재고: ${at} 실행분` : `⚠️ ${date} 재고가 없어 ${at} 실행분과 비교합니다`;
 }
+
+// ===== 엑셀식 머리말 필터 =====
+// 표 머리말(▾ 버튼)을 누르면 뜨는 팝업. 엑셀과 같은 동작: 값 검색, (모두 선택), 값별 체크박스(중복 선택),
+// 0건인 값은 숨김(단 이미 고른 값은 해제할 수 있게 남김), 확인을 눌러야만 적용되고 취소/바깥 클릭은 버린다.
+// selected: null = 전체, Set = 고른 값만 (빈 Set = 해당 없음). onApply에는 같은 규칙으로 돌려준다.
+let _hfPopup = null, _hfOnDocClick = null;
+export function closeHeaderFilter() {
+    if (_hfPopup) { _hfPopup.remove(); _hfPopup = null; }
+    if (_hfOnDocClick) { document.removeEventListener("click", _hfOnDocClick); _hfOnDocClick = null; }
+}
+export function openHeaderFilter(anchor, cfg) {
+    closeHeaderFilter();
+    if (!document.getElementById("hf-style")) {
+        const st = document.createElement("style"); st.id = "hf-style";
+        st.textContent = ".hf-btn{margin-left:4px;padding:1px 5px;background:transparent;color:#aaa;border:1px solid #444;border-radius:4px;font-size:10px;cursor:pointer;}" +
+            ".hf-btn.active{background:#0b3d5c;color:#fff;border-color:#4fc3ff;}" +
+            ".hf-popup{position:fixed;z-index:9999;background:#1c1c1c;border:1px solid #4fc3ff;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.6);min-width:220px;max-width:min(320px,92vw);padding:8px;box-sizing:border-box;}" +
+            ".hf-title{font-size:13px;font-weight:bold;color:#fff;margin-bottom:6px;}" +
+            ".hf-search{width:100%;box-sizing:border-box;padding:7px 10px;margin-bottom:6px;background:#111;color:#eee;border:1px solid #444;border-radius:6px;font-size:13px;}" +
+            ".hf-list{max-height:46vh;overflow:auto;}" +
+            ".hf-list label{display:flex;align-items:center;gap:8px;padding:6px 8px;font-size:13px;color:#eee;cursor:pointer;white-space:nowrap;}" +
+            ".hf-list label:hover{background:#262e37;}.hf-list input{width:17px;height:17px;}" +
+            ".hf-foot{display:flex;gap:6px;margin-top:8px;}" +
+            ".hf-foot button{flex:1;padding:7px;background:#222;color:#eee;border:1px solid #444;border-radius:6px;font-size:12px;cursor:pointer;}" +
+            ".hf-foot button.primary{background:#4fc3ff;color:#111;border-color:#4fc3ff;font-weight:bold;}";
+        document.head.appendChild(st);
+    }
+    const values = (cfg.values || []).slice();
+    const allValues = values.map(v => v.value);
+    const draft = cfg.selected === null || cfg.selected === undefined ? new Set(allValues) : new Set(cfg.selected);
+    let query = "";
+    const pop = document.createElement("div"); pop.className = "hf-popup";
+    pop.innerHTML = `<div class="hf-title">${esc(cfg.title || "필터")}</div>` +
+        `<input type="text" class="hf-search" placeholder="값 검색..." aria-label="값 검색">` +
+        `<div class="hf-list"></div>` +
+        `<div class="hf-foot"><button type="button" class="primary">확인</button><button type="button">취소</button></div>`;
+    const searchEl = pop.querySelector(".hf-search"), listEl = pop.querySelector(".hf-list");
+    const [okBtn, cancelBtn] = pop.querySelectorAll(".hf-foot button");
+    const build = () => {
+        const q = query;
+        const shown = values.filter(v => !q || v.value.toString().toLowerCase().indexOf(q) >= 0);
+        const allChecked = allValues.length > 0 && allValues.every(v => draft.has(v));
+        listEl.innerHTML = `<label><input type="checkbox" data-all${allChecked ? " checked" : ""}> (모두 선택)</label>` +
+            shown.map(v => `<label><input type="checkbox" value="${esc(v.value)}"${draft.has(v.value) ? " checked" : ""}> ${esc(v.value)} (${v.count})</label>`).join("") +
+            (values.length && !shown.length ? `<div style="padding:8px;color:#888;font-size:13px;">검색 결과가 없습니다.</div>` : "");
+        listEl.querySelectorAll("input").forEach(cb => {
+            cb.onchange = () => {
+                if (cb.hasAttribute("data-all")) { if (cb.checked) allValues.forEach(v => draft.add(v)); else draft.clear(); }
+                else if (cb.checked) draft.add(cb.value); else draft.delete(cb.value);
+                build();
+            };
+        });
+    };
+    searchEl.addEventListener("input", () => { query = searchEl.value.trim().toLowerCase(); build(); });
+    searchEl.addEventListener("click", e => e.stopPropagation());
+    okBtn.onclick = () => { const sel = draft.size >= allValues.length ? null : new Set(draft); closeHeaderFilter(); cfg.onApply(sel); };
+    cancelBtn.onclick = () => closeHeaderFilter();
+    pop.addEventListener("click", e => e.stopPropagation());
+    document.body.appendChild(pop);
+    build();
+    const r = anchor.getBoundingClientRect();
+    pop.style.left = Math.max(4, Math.min(r.left, window.innerWidth - pop.offsetWidth - 4)) + "px";
+    const below = r.bottom + 4;
+    pop.style.top = (below + pop.offsetHeight > window.innerHeight && r.top - pop.offsetHeight - 4 > 0 ? Math.max(4, r.top - pop.offsetHeight - 4) : below) + "px";
+    searchEl.focus();
+    _hfPopup = pop;
+    _hfOnDocClick = () => closeHeaderFilter();
+    setTimeout(() => document.addEventListener("click", _hfOnDocClick), 0);
+    document.addEventListener("keydown", function escKey(e) { if (e.key === "Escape") { closeHeaderFilter(); document.removeEventListener("keydown", escKey); } });
+}
