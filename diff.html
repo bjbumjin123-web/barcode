@@ -52,18 +52,8 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div id="summary" class="sum-box">불러오는 중...</div>
 <div id="content"><div class="empty">불러오는 중...</div></div>
 
-<script>
-// 화면이 뜨지 않을 때 진단: 모듈(common.js) 불러오기가 실패하면 '불러오는 중'에 영원히 멈춘다.
-// 그 경우 20초 뒤에 원인과 조치 방법을 화면에 직접 보여준다. 정상적으로 뜨면 render()에서 타이머를 지운다.
-window.__bootTimer = setTimeout(function () {
-    var nav = document.querySelector('.navbar');
-    var c = document.getElementById('content');
-    if (nav && nav.querySelector('a')) return;
-    if (c) c.innerHTML = '<div class="empty" style="color:#ffb84d;">\u26a0\ufe0f 화면이 뜨지 않습니다. 기다려도 안 뜹니다.<br>원인 1순위: common.js와 이 화면 파일의 버전이 섞였습니다.<br>1) common.js를 최신 파일로 교체했는지 확인<br>2) 강력 새로고침 (PC: Ctrl+Shift+R, 모바일: 브라우저 캐시 지우기)<br>3) 그래도 안 되면 F12 \u2192 콘솔의 빨간 오류를 보내주세요.</div>';
-}, 20000);
-</script>
 <script type="module">
-import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, isExcludedItem, effDept, DEPARTMENTS_W, makeDeptPicker, loadDeptOverrides } from "./common.js?v=18";
+import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, isExcludedItem, effDept, DEPARTMENTS_W, makeDeptPicker } from "./common.js?v=9";
 renderNavbar("diff");
 
 const STOCK_COL = "stock";
@@ -115,7 +105,6 @@ async function loadData(){
     content.innerHTML = '<div class="empty">불러오는 중...</div>';
     summary.textContent = "불러오는 중...";
     try {
-        await loadDeptOverrides(); // 부서 수동 변경(dept_override)도 필터에 반영. 표가 없어도 계속 진행한다.
         // 선택한 회차 날짜의 재고(그날 가장 최근 실행분)와 비교
         const want = (runDate === dateInput.value && runInput.value) ? runInput.value : "first";
         stockInfo = await loadStockForRound(dateInput.value, want);
@@ -269,7 +258,6 @@ function decorateSort(){
 }
 
 function render(){
-    if (window.__bootTimer) { clearTimeout(window.__bootTimer); window.__bootTimer = null; }
     const all = filtered();
     const by = {}; CATS.forEach(c => { by[c.key] = sortRows(all.filter(e => e.cat === c.key).sort(c.sort)); });
     const match = all.filter(e => e.cat === "match").length;
