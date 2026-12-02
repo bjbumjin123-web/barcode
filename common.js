@@ -129,8 +129,12 @@ export const deptGroupKey = r => {
     const sub = (r && r.subcontract_type) || "";
     if (sub === "청우") return "청우";
     const d = effDept(r);
+    if (d === WAIT_DEPT) return WAIT_DEPT; // 대기 품목은 외주구분(자체/없음)과 관계없이 하나로 묶는다
     return sub ? d + " (" + sub + ")" : d;
 };
+// 부서 표시 순서: 1F, 2F, 미분류, 영업, 외주, 자재, 주조, 청우, 대기 품목 순. 목록에 없는 값은 뒤에 가나다 순.
+export const DEPT_GROUP_ORDER = ["1F(가공생산)", "2F(검사/포장)", "미분류", "영업", "외주", "자재", "주조", "청우", WAIT_DEPT];
+export const deptGroupOrder = k => { const i = DEPT_GROUP_ORDER.indexOf(k); return i >= 0 ? i : DEPT_GROUP_ORDER.length; };
 
 // 부서별 건수 요약: 지금 표의 행을 부서(+외주구분 자체/청우)별로 묶어 "1F(가공생산) (자체) 92건 · ..."처럼 만든다.
 // 화면 위쪽 요약과 엑셀 '확인' 시트에 같은 문자열을 넣어, 웹 건수와 다운로드 건수를 바로 비교할 수 있게 한다.
@@ -140,7 +144,7 @@ export function deptSummaryText(list) {
         const k = deptGroupKey(r);
         m.set(k, (m.get(k) || 0) + 1);
     });
-    return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0], "ko")).map(([k, n]) => `${k} ${n}건`).join(" · ") || "없음";
+    return Array.from(m.entries()).sort((a, b) => deptGroupOrder(a[0]) - deptGroupOrder(b[0]) || a[0].localeCompare(b[0], "ko")).map(([k, n]) => `${k} ${n}건`).join(" · ") || "없음";
 }
 
 // ★ 품명에 "_대기" 가 들어간 품목은 원래 부서에서 빼고 "대기 품목" 이라는 별도 부서로 따로 모아서 봅니다.

@@ -124,7 +124,7 @@ window.__bootTimer = setTimeout(function () {
 }, 20000);
 </script>
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, roundDateKST, loadStockExact, buildQtyChangeMap, isExcludedItem, deptOf, addDays, kstNow, loadDeptOverrides, fillDateSelect, loadScanDates, deptGroupKey } from "./common.js?v=22";
+import { sb, fetchAll, renderNavbar, esc, roundDateKST, loadStockExact, buildQtyChangeMap, isExcludedItem, deptOf, addDays, kstNow, loadDeptOverrides, fillDateSelect, loadScanDates, deptGroupKey, deptGroupOrder } from "./common.js?v=23";
 renderNavbar("report");
 // ===== 재고조사 비교 보고서 (날짜 1 = 과거 날짜, 날짜 2 = 비교 대상, 부서 여러 개 선택) =====
 // 표 + 그래프(CSS 막대)를 화면에 보여주고, A4 한 장 인쇄와 엑셀 다운로드를 제공한다.
@@ -216,7 +216,7 @@ const rptBarPair = (label, v1, w1, t1, v2, w2, t2) =>
     `<span class="rpt-bar-bg"><i class="rpt-bar2" style="display:block;width:${Math.max(0, Math.min(100, w2))}%;"></i></span><span class="rpt-bar-val">${esc(t2)}</span></div>`;
 
 function buildReportView(d1, d2, selected) {
-    const sel = [...selected].sort((a, b) => a.localeCompare(b, "ko"));
+    const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
     const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
     const dpp = Math.round((p2 - p1) * 10) / 10;
@@ -267,7 +267,7 @@ function buildReportView(d1, d2, selected) {
 }
 
 function buildReportPlainText(d1, d2, selected) {
-    const sel = [...selected].sort((a, b) => a.localeCompare(b, "ko"));
+    const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
     const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
     const dpp = Math.round((p2 - p1) * 10) / 10;
@@ -290,7 +290,7 @@ function buildReportPlainText(d1, d2, selected) {
 }
 
 function downloadReportExcel(d1, d2, selected) {
-    const sel = [...selected].sort((a, b) => a.localeCompare(b, "ko"));
+    const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
     const p1 = rptPct(s1.done, s1.total), p2 = rptPct(s2.done, s2.total);
     const rows = [["재고조사 비교 보고서"], ["날짜 1", d1.date], ["날짜 2", d2.date], ["부서", sel.length ? sel.join(", ") : "(선택 없음)"], ["작성 시각", kstNow() + " (KST)"], [],
@@ -358,7 +358,7 @@ function rptRender() {
     rptRenderActions();
 }
 function rptRenderDeptPick() {
-    const keys = [...new Set([...Object.keys(rptStats.d1.depts), ...Object.keys(rptStats.d2.depts)])].sort((a, b) => a.localeCompare(b, "ko"));
+    const keys = [...new Set([...Object.keys(rptStats.d1.depts), ...Object.keys(rptStats.d2.depts)])].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     $("rptDeptPick").innerHTML = keys.map(k => `<label style="white-space:nowrap;"><input type="checkbox" class="rpt-dept-cb" value="${esc(k)}"${rptSelected.has(k) ? " checked" : ""}> ${esc(k)}</label>`).join("");
     $("rptDeptPick").querySelectorAll(".rpt-dept-cb").forEach(cb => cb.onchange = () => {
         if (cb.checked) rptSelected.add(cb.value); else rptSelected.delete(cb.value);
@@ -419,10 +419,10 @@ $("copyReportBtn").onclick = async () => {
     try { await loadDeptOverrides(); } catch (e) { console.error(e); }
     let dates = [];
     try { dates = await loadScanDates(); } catch (e) { console.error(e); }
-    const d1 = pickRecordDate(dates, addDays(roundDateKST(), -1));
+    const latest = pickRecordDate(dates, addDays(roundDateKST(), -1));
+    const d1 = pickPrevMonthDate(dates, latest);
     fillDateSelect($("rptDate1"), dates, d1, "scan");
-    const d2 = pickPrevMonthDate(dates, $("rptDate1").value || d1);
-    fillDateSelect($("rptDate2"), dates, d2, "scan");
+    fillDateSelect($("rptDate2"), dates, latest, "scan");
     buildReport();
 })();
 
