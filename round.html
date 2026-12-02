@@ -140,7 +140,7 @@ window.__bootTimer = setTimeout(function () {
 }, 20000);
 </script>
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, lotStatusTokens, openHeaderFilter, closeHeaderFilter, openRangeFilter, passRange, rangeText, loadDeptOverrides, deptOverrideCount, deptSelectHtml, bindDeptSelects, deptOf, deptOverrideUnavailable, deptOverrideLocalOnly, deptSummaryText } from "./common.js?v=21";
+import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, lotStatusTokens, openHeaderFilter, closeHeaderFilter, openRangeFilter, passRange, rangeText, loadDeptOverrides, deptOverrideCount, deptSelectHtml, bindDeptSelects, deptOf, deptOverrideUnavailable, deptOverrideLocalOnly, deptSummaryText, deptGroupKey } from "./common.js?v=22";
 renderNavbar("round");
 
 const LOG_COL = "scan_log";
@@ -370,7 +370,7 @@ const ST_LABEL = { unchecked: "미확인", partial: "분할 진행", match: "일
 function filtered(){
     const q = qInput.value.trim().toLowerCase();
     return allItems.filter(e => {
-        if (!hfHas(hf.dept, effDept(e))) return false;
+        if (!hfHas(hf.dept, deptGroupKey(e))) return false;
         if (!hfHas(hf.wh, e.warehouse || "")) return false;
         if (!hfMatchType(e)) return false;
         if (!hfHas(hf.item, e.item_name || "")) return false;
@@ -382,8 +382,8 @@ function filtered(){
 }
 // 머리말 필터 값 목록: 지금 보고 있는 표 + 자기 자신을 제외한 나머지 머리말 필터 기준으로 센다. 0건은 숨김(고른 값 제외).
 const countBy = (rows, keyFn) => { const m = new Map(); rows.forEach(r => { keyFn(r).forEach(k => { if (k) m.set(k, (m.get(k) || 0) + 1); }); }); return m; };
-const rowsWithoutHf = skip => { const q = qInput.value.trim().toLowerCase(); const viewPick = currentView === "outside" ? null : VIEWS[currentView] && VIEWS[currentView].pick; return allItems.filter(e => (!viewPick || viewPick(e)) && (skip === "dept" || hfHas(hf.dept, effDept(e))) && (skip === "wh" || hfHas(hf.wh, e.warehouse || "")) && (skip === "type" || hfMatchType(e)) && (skip === "item" || hfHas(hf.item, e.item_name || "")) && (skip === "itemNo" || hfHas(hf.itemNo, e.item_no || "")) && hfRangeOk(e) && (!q || (e.lot_no + " " + e.item_no + " " + e.item_name).toLowerCase().indexOf(q) >= 0)); };
-const HF_KEYS = { dept: { title: "부서", get: e => [effDept(e)] }, wh: { title: "창고", get: e => [e.warehouse || ""] }, type: { title: "LOT상태", get: e => lotStatusTokens(e) }, item: { title: "품명", get: e => [e.item_name || ""] }, itemNo: { title: "품번", get: e => [e.item_no || ""] } };
+const rowsWithoutHf = skip => { const q = qInput.value.trim().toLowerCase(); const viewPick = currentView === "outside" ? null : VIEWS[currentView] && VIEWS[currentView].pick; return allItems.filter(e => (!viewPick || viewPick(e)) && (skip === "dept" || hfHas(hf.dept, deptGroupKey(e))) && (skip === "wh" || hfHas(hf.wh, e.warehouse || "")) && (skip === "type" || hfMatchType(e)) && (skip === "item" || hfHas(hf.item, e.item_name || "")) && (skip === "itemNo" || hfHas(hf.itemNo, e.item_no || "")) && hfRangeOk(e) && (!q || (e.lot_no + " " + e.item_no + " " + e.item_name).toLowerCase().indexOf(q) >= 0)); };
+const HF_KEYS = { dept: { title: "부서", get: e => [deptGroupKey(e)] }, wh: { title: "창고", get: e => [e.warehouse || ""] }, type: { title: "LOT상태", get: e => lotStatusTokens(e) }, item: { title: "품명", get: e => [e.item_name || ""] }, itemNo: { title: "품번", get: e => [e.item_no || ""] } };
 function headerValues(key) {
     const counts = countBy(rowsWithoutHf(key), HF_KEYS[key].get);
     const selected = hf[key];
@@ -470,7 +470,7 @@ function myName(){ try { return (localStorage.getItem("lot_scanner_name") || "")
 function filteredOutside(){
     const q = qInput.value.trim().toLowerCase();
     return outsideItems.filter(o => {
-        if ((o.department || isWaitingItem(o)) && !hfHas(hf.dept, effDept(o))) return false;
+        if ((o.department || isWaitingItem(o)) && !hfHas(hf.dept, deptGroupKey(o))) return false;
         if (o.warehouse && !hfHas(hf.wh, o.warehouse)) return false;
         if (q && (o.lot_no + " " + o.item_no + " " + o.item_name).toLowerCase().indexOf(q) === -1) return false;
         return true;
@@ -715,7 +715,7 @@ const pickPrevMonthDate = (list, date1) => {
     if (inMonth.length) return inMonth[0].date;
     return pickRecordDate(list, target);
 };
-const rptDeptKey = m => deptOf(m) + (m.subcontract_type ? " (" + m.subcontract_type + ")" : "");
+const rptDeptKey = m => deptGroupKey(m);
 const rptPct = (done, total) => total > 0 ? Math.round(done / total * 1000) / 10 : 0;
 let rptStats = null; // { d1, d2 } 각 날짜의 loadRoundStats 결과
 let rptSelected = new Set();

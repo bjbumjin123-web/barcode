@@ -123,12 +123,21 @@ export async function saveDeptOverride(lotNo, dept) {
 // 부서 셀: 원래 부서(자동) + 바뀐 부서(수동) 중 화면에 쓸 값. 수동 변경이 있으면 수동 값을 쓴다.
 export const deptOf = r => deptOverrideOf(r) || ((r && r.department) || "");
 
+// 부서 묶음 기준: 외주구분이 '청우'면 원래 부서가 1F여도 '청우'로 묶는다 (1F(가공생산) (청우) = 청우).
+// 그 외는 부서 + 외주구분으로 묶는다 (예: 1F(가공생산) (자체)).
+export const deptGroupKey = r => {
+    const sub = (r && r.subcontract_type) || "";
+    if (sub === "청우") return "청우";
+    const d = effDept(r);
+    return sub ? d + " (" + sub + ")" : d;
+};
+
 // 부서별 건수 요약: 지금 표의 행을 부서(+외주구분 자체/청우)별로 묶어 "1F(가공생산) (자체) 92건 · ..."처럼 만든다.
 // 화면 위쪽 요약과 엑셀 '확인' 시트에 같은 문자열을 넣어, 웹 건수와 다운로드 건수를 바로 비교할 수 있게 한다.
 export function deptSummaryText(list) {
     const m = new Map();
     (list || []).forEach(r => {
-        const k = effDept(r) + (r.subcontract_type ? " (" + r.subcontract_type + ")" : "");
+        const k = deptGroupKey(r);
         m.set(k, (m.get(k) || 0) + 1);
     });
     return Array.from(m.entries()).sort((a, b) => a[0].localeCompare(b[0], "ko")).map(([k, n]) => `${k} ${n}건`).join(" · ") || "없음";

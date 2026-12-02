@@ -73,7 +73,7 @@ window.__bootTimer = setTimeout(function () {
 }, 20000);
 </script>
 <script type="module">
-import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, effDept, lotStatusTokens, openHeaderFilter, closeHeaderFilter, openRangeFilter, passRange, rangeText, kstNow, loadDeptOverrides, deptOverrideCount, deptSelectHtml, bindDeptSelects, deptOf, deptOverrideUnavailable, deptOverrideLocalOnly, deptSummaryText } from "./common.js?v=21";
+import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, effDept, lotStatusTokens, openHeaderFilter, closeHeaderFilter, openRangeFilter, passRange, rangeText, kstNow, loadDeptOverrides, deptOverrideCount, deptSelectHtml, bindDeptSelects, deptOf, deptOverrideUnavailable, deptOverrideLocalOnly, deptSummaryText, deptGroupKey } from "./common.js?v=22";
 renderNavbar("progress");
 
 
@@ -99,12 +99,12 @@ function hfRangeOk(r, agg) {
 }
 function filteredMasterRows(){
     const agg = aggregateLogs();
-    return masterRows.filter(r => hfHas(hf.dept, effDept(r)) && hfHas(hf.wh, r.warehouse || "") && hfMatchType(r) && hfHas(hf.item, r.item_name || "") && hfHas(hf.itemNo, r.item_no || "") && hfRangeOk(r, agg));
+    return masterRows.filter(r => hfHas(hf.dept, deptGroupKey(r)) && hfHas(hf.wh, r.warehouse || "") && hfMatchType(r) && hfHas(hf.item, r.item_name || "") && hfHas(hf.itemNo, r.item_no || "") && hfRangeOk(r, agg));
 }
 // 머리말 필터 값 목록: 지금 보고 있는 탭 + 자기 자신을 제외한 나머지 머리말 필터 기준으로 센다. 0건은 숨김(고른 값 제외).
 const countBy = (rows, keyFn) => { const m = new Map(); rows.forEach(r => { keyFn(r).forEach(k => { if (k) m.set(k, (m.get(k) || 0) + 1); }); }); return m; };
-const rowsWithoutHf = skip => { const agg = aggregateLogs(); const inView = r => currentView === "checked" ? isDone(r, agg) : currentView === "changed" ? (!isDone(r, agg) && qtyChanges.has(r.lot_no) && !agg.countByLot[r.lot_no]) : currentView === "unchanged" ? (!isDone(r, agg) && !qtyChanges.has(r.lot_no)) : !isDone(r, agg); return masterRows.filter(r => inView(r) && (skip === "dept" || hfHas(hf.dept, effDept(r))) && (skip === "wh" || hfHas(hf.wh, r.warehouse || "")) && (skip === "type" || hfMatchType(r)) && (skip === "item" || hfHas(hf.item, r.item_name || "")) && (skip === "itemNo" || hfHas(hf.itemNo, r.item_no || "")) && hfRangeOk(r, agg)); };
-const HF_KEYS = { dept: { title: "부서", get: r => [effDept(r)] }, wh: { title: "창고", get: r => [r.warehouse || ""] }, type: { title: "LOT상태", get: r => lotStatusTokens(r) }, item: { title: "품명", get: r => [r.item_name || ""] }, itemNo: { title: "품번", get: r => [r.item_no || ""] } };
+const rowsWithoutHf = skip => { const agg = aggregateLogs(); const inView = r => currentView === "checked" ? isDone(r, agg) : currentView === "changed" ? (!isDone(r, agg) && qtyChanges.has(r.lot_no) && !agg.countByLot[r.lot_no]) : currentView === "unchanged" ? (!isDone(r, agg) && !qtyChanges.has(r.lot_no)) : !isDone(r, agg); return masterRows.filter(r => inView(r) && (skip === "dept" || hfHas(hf.dept, deptGroupKey(r))) && (skip === "wh" || hfHas(hf.wh, r.warehouse || "")) && (skip === "type" || hfMatchType(r)) && (skip === "item" || hfHas(hf.item, r.item_name || "")) && (skip === "itemNo" || hfHas(hf.itemNo, r.item_no || "")) && hfRangeOk(r, agg)); };
+const HF_KEYS = { dept: { title: "부서", get: r => [deptGroupKey(r)] }, wh: { title: "창고", get: r => [r.warehouse || ""] }, type: { title: "LOT상태", get: r => lotStatusTokens(r) }, item: { title: "품명", get: r => [r.item_name || ""] }, itemNo: { title: "품번", get: r => [r.item_no || ""] } };
 function headerValues(key) {
     const counts = countBy(rowsWithoutHf(key), HF_KEYS[key].get);
     const selected = hf[key];
