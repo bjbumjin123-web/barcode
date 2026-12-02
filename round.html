@@ -53,6 +53,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 <select id="dateInput"></select>
 <select id="deptSelect"><option value="">전체 부서</option></select>
 <select id="whSelect" title="창고"></select>
+<select id="typeSelect" title="LOT상태 유형"><option value="">전체 유형</option></select>
 <select id="runInput" title="비교할 재고 저장 시점"></select>
 <input type="text" id="qInput" placeholder="LOT/품번/품명" style="width:110px;">
 <button class="btn-export" id="refreshBtn">🔄 새로고침</button>
@@ -63,7 +64,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 <div id="content"></div>
 
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, DEPARTMENTS_W, makeDeptPicker, addDays, loadStockExact, buildQtyChangeMap, qtyChangeText } from "./common.js?v=10";
+import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, DEPARTMENTS_W, makeDeptPicker, addDays, loadStockExact, buildQtyChangeMap, qtyChangeText, lotStatusTokens, matchesTypePick } from "./common.js?v=11";
 renderNavbar("round");
 
 const LOG_COL = "scan_log";
@@ -100,6 +101,7 @@ let links = [], linkOf = {}, outsideItems = [], pick = {};   // 대상 외 입�
 
 const deptPick = makeDeptPicker(deptSelect, DEPARTMENTS_W, () => render());   // 여러 부서 체크 + 대기 품목
 const whPick = makeDeptPicker(document.getElementById("whSelect"), [], () => render(), { allLabel: "전체 창고", unit: "창고" });   // 여러 창고 체크 (목록은 데이터에서 채움)
+const typePick = makeDeptPicker(document.getElementById("typeSelect"), [], () => render(), { allLabel: "전체 유형", unit: "유형" });   // LOT상태 유형 체크 (투입취소·불출 등, 기준일 상태 기준)
 
 const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
 const signed = d => (d === null || d === undefined) ? "-" : (d > 0 ? "+" : d < 0 ? "−" : "") + fmt(Math.abs(d));
@@ -144,6 +146,7 @@ async function loadData(){
         await loadFallback();
         allItems = computeAll();
         whPick.setItems(Array.from(new Set(allItems.map(e => e.warehouse).filter(Boolean))).sort());
+        typePick.setItems(Array.from(new Set(allItems.flatMap(e => lotStatusTokens(e)))).sort((a, b) => a.localeCompare(b, "ko")));
         render();
     } catch(e){
         console.error(e);
@@ -277,6 +280,7 @@ function filtered(){
     return allItems.filter(e => {
         if (!deptPick.has(effDept(e))) return false;
         if (!whPick.has(e.warehouse || "")) return false;
+        if (!matchesTypePick(e, typePick)) return false;
         if (q && (e.lot_no + " " + e.item_no + " " + e.item_name).toLowerCase().indexOf(q) === -1) return false;
         return true;
     });

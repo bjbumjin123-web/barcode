@@ -316,6 +316,25 @@ export function qtyChangeText(ch) {
     return t;
 }
 
+// ===== LOT상태 유형 필터 =====
+// 표에 보이는 LOT상태는 lot_status와 lot_substatus를 합친 값이다.
+// 예: lot_status="창고이동", lot_substatus="불출" → "창고이동 / 불출".
+// 유형 필터는 그 둘을 각각의 토큰으로 나눠서, "불출"만 골라도 "창고이동 / 불출" 행이 나오게 한다.
+// 기준은 기준일(표의 LOT상태)이며, 다음 날 변동 상태는 포함하지 않는다.
+export function lotStatusTokens(r) {
+    const out = [];
+    [r && r.lot_status, r && r.lot_substatus].forEach(v => {
+        const s = (v === null || v === undefined ? "" : v.toString()).trim();
+        if (s && !out.includes(s)) out.push(s);
+    });
+    return out;
+}
+export function matchesTypePick(r, typePick) {
+    if (!typePick || typePick.size() === 0) return true;
+    const toks = lotStatusTokens(r);
+    return toks.length > 0 && toks.some(t => typePick.has(t));
+}
+
 // 화면 위에 보여줄 '비교한 재고' 안내 문구 (⚠️ 로 시작하면 경고)
 export function stockInfoText(date, st) {
     if (!st || !st.uploadDate) return "⚠️ 이 날짜에 비교할 재고가 없습니다 (재고는 100일이 지나면 삭제됩니다)";
