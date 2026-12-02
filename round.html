@@ -285,7 +285,7 @@ const VIEWS = {
     over:      { label: "초과",         cls: "c-over",      pick: e => e.st === "over",    sort: (a, b) => b.diff - a.diff },
     partial:   { label: "분할 진행",    cls: "c-partial",   pick: e => e.st === "partial", sort: (a, b) => a.diff - b.diff },
     none:      { label: "전산수량 없음", cls: "c-none",      pick: e => e.st === "none",    sort: byAtDesc },
-    changed:   { label: "수량변동",       cls: "c-changed",   pick: e => e.inMaster && !!e.qtyChange && (e.st === "unchecked" || e.st === "partial"), sort: byAtDesc },
+    changed:   { label: "수량변동",       cls: "c-changed",   pick: e => e.inMaster && !!e.qtyChange && e.st === "unchecked", sort: byAtDesc }, // 입력 기록이 전혀 없는 미확인 LOT만 (분할 진행은 제외, 미확인 칩의 부분집합)
     outside:   { label: "대상 외 입력", cls: "c-over",      pick: e => false,              sort: byAtDesc }
 };
 const ST_LABEL = { unchecked: "미확인", partial: "분할 진행", match: "일치", short: "부족", over: "초과", none: "전산수량 없음" };
@@ -479,7 +479,7 @@ function render(){
     s += `<div class="percent-label">${hasStock ? `확인 ${checked} / ${total}건 · ${percent}%${outUnlinked ? ` · 대상 외 입력 ${outUnlinked}건 미연결` : ""}` : "재고가 없어 진행률을 계산할 수 없습니다"}</div>`;
     s += `<div class="chips">${["match", "short", "over", "partial", "none"].map(k => chip(k, list[k].length)).join("")}</div>`;
     s += `<div class="master-note">${SPLIT_PENDING ? "1F·청우는 같은 LOT 을 나눠 입력한 수량을 합산하고, 누적이 전산수량 이상일 때 확인 완료로 봅니다. 분할 진행은 미확인에 포함됩니다." : "1F·청우는 같은 LOT 을 나눠 입력한 수량을 합산하고, 입력이 한 번이라도 있으면 확인됨으로 봅니다. 합계가 전산수량에 못 미친 LOT 은 '분할 진행'에서 따로 볼 수 있습니다."}</div>`;
-    s += `<div class="master-note">${hasStock ? (hasNextStock ? `${cmpLabel}과 비교: 미확인·분할 진행 중 수량·상태 변동 ${list.changed.length}건은 '수량변동'에서 따로 볼 수 있습니다. 확인된 LOT은 이 목록에 나오지 않습니다. 과거 스냅샷은 수정하지 않고 조회만으로 비교합니다.` : `비교 대상(${esc(nextDateStr || "없음")}) 재고가 없어 변동 비교를 할 수 없습니다.`) : ""}</div>`;
+    s += `<div class="master-note">${hasStock ? (hasNextStock ? `${cmpLabel}과 비교: 입력 기록이 전혀 없는 미확인 LOT 중 수량·상태 변동 ${list.changed.length}건은 '수량변동'에서 따로 볼 수 있습니다. 확인된 LOT과 일부 입력된 분할 진행 LOT은 이 목록에 나오지 않습니다. 과거 스냅샷은 수정하지 않고 조회만으로 비교합니다.` : `비교 대상(${esc(nextDateStr || "없음")}) 재고가 없어 변동 비교를 할 수 없습니다.`) : ""}</div>`;
     if (filtersActive) s += `<div class="master-note" style="color:#ffb84d;">⚠️ 필터가 적용 중입니다. 지금 건수는 전체가 아닙니다. "진짜 없음"을 확인할 때는 모든 필터를 전체로 해제한 뒤 '수량변동'이 0건인지 확인하세요.</div>`;
     if (hasStock && stockInfo && !stockInfo.exact) s += `<div class="master-note">⚠️ 기준일 재고가 없어 가장 가까운 이전 날짜(${esc(stockInfo.uploadDate || "")}) 재고와 비교하고 있습니다. 이 날짜 자체의 재고가 아닙니다.</div>`;
     if (hasStock && outUnlinked > 0) s += `<div class="master-note">※ 재고에 없는 LOT ${outUnlinked}건은 확인됨(진행률)에서 제외됩니다. '대상 외 입력' 탭에서 같은 품번의 미확인 LOT 과 연결하면 확인됨으로 계산됩니다.</div>`;
@@ -499,7 +499,7 @@ function render(){
     if (view === "outside"){
         html = outsideHtml(sortRows(outs.slice()));
     } else if (!rows.length){
-        html = typeChipsHtml + `<div class="empty">${view === "unchecked" ? "🎉 이 날짜 기준으로 미확인 LOT이 없습니다." : view === "changed" ? (hasNextStock ? "미확인 LOT 중 수량·상태가 바뀐 건이 없습니다. (확인된 LOT은 이 목록에 나오지 않습니다.)" : "비교 대상 재고가 없어 변동 비교를 할 수 없습니다.") : "해당하는 LOT이 없습니다."}</div>`;
+        html = typeChipsHtml + `<div class="empty">${view === "unchecked" ? "🎉 이 날짜 기준으로 미확인 LOT이 없습니다." : view === "changed" ? (hasNextStock ? "입력 기록이 전혀 없는 미확인 LOT 중 수량·상태가 바뀐 건이 없습니다. (확인된 LOT과 분할 진행은 이 목록에 나오지 않습니다.)" : "비교 대상 재고가 없어 변동 비교를 할 수 없습니다.") : "해당하는 LOT이 없습니다."}</div>`;
     } else if (view === "unchecked" || view === "changed"){
         html = typeChipsHtml + `<div class="scroll-wrap"><table><thead><tr><th>#</th><th>LOT NO</th><th>부서</th><th>품번</th><th>품명</th><th>LOT상태</th><th>수량</th><th>누적 확인</th><th>창고</th><th>${cmpMode === "latest" ? "최신 변동" : "다음 날 변동"}</th></tr></thead><tbody>`;
         rows.forEach((e, i) => {
