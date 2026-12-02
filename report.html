@@ -319,11 +319,25 @@ function downloadReportExcel(d1, d2, selected) {
 
 
 // 기록 있는 날짜만 고른다: 수량 입력(entries)이 있는 날짜 중 목표 날짜와 같거나 그보다 이른 가장 최근 날짜.
+// 기본 날짜는 LOT 조사 100개 이상인 날짜를 우선한다.
+// 날짜 1: 어제 이전 가장 최근 날짜 중 LOT 100개 이상인 날 (없으면 가장 최근 기록 날짜).
+// 날짜 2: 전월 달 안에서 LOT을 가장 많이 조사한 날짜 (없으면 전월 같은 날짜보다 이른 가장 최근 기록 날짜).
+const _recDates = list => (list || []).filter(x => (x.scans > 0 || x.entries > 0));
 const pickRecordDate = (list, target) => {
-    const rec = (list || []).filter(x => (x.scans > 0 || x.entries > 0)).map(x => x.date).sort().reverse();
-    if (rec.includes(target)) return target;
-    const before = rec.filter(d => d <= target);
-    return before[0] || rec[0] || target;
+    const rec = _recDates(list).slice().sort((a, b) => (a.date < b.date ? 1 : -1));
+    const big = rec.filter(x => (x.lots || 0) >= 100 && x.date <= target);
+    if (big.length) return big[0].date;
+    const before = rec.filter(x => x.date <= target);
+    return before[0] ? before[0].date : (rec[0] ? rec[0].date : target);
+};
+const pickPrevMonthDate = (list, date1) => {
+    const target = addMonths(date1, -1), ym = target.slice(0, 7);
+    const inMonth = _recDates(list).filter(x => x.date.slice(0, 7) === ym)
+        .sort((a, b) => ((b.lots || 0) - (a.lots || 0)) || (a.date < b.date ? 1 : -1));
+    const big = inMonth.filter(x => (x.lots || 0) >= 100);
+    if (big.length) return big[0].date;
+    if (inMonth.length) return inMonth[0].date;
+    return pickRecordDate(list, target);
 };
 const LOG_COL = "scan_log";
 const SPLIT_DEPTS = ["1F(가공생산)", "청우"];
@@ -407,7 +421,7 @@ $("copyReportBtn").onclick = async () => {
     try { dates = await loadScanDates(); } catch (e) { console.error(e); }
     const d1 = pickRecordDate(dates, addDays(roundDateKST(), -1));
     fillDateSelect($("rptDate1"), dates, d1, "scan");
-    const d2 = pickRecordDate(dates, addMonths($("rptDate1").value || d1, -1));
+    const d2 = pickPrevMonthDate(dates, $("rptDate1").value || d1);
     fillDateSelect($("rptDate2"), dates, d2, "scan");
     buildReport();
 })();
