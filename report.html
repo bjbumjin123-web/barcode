@@ -91,8 +91,8 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 
 <div class="sum-box">
   <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px;">
-    <label style="font-size:12px;">날짜 1 <input type="date" id="rptDate1"></label>
-    <label style="font-size:12px;">날짜 2 <input type="date" id="rptDate2"></label>
+    <label style="font-size:12px;">날짜 1 <select id="rptDate1"></select></label>
+    <label style="font-size:12px;">날짜 2 <select id="rptDate2"></select></label>
     <button class="btn-export" id="buildReportBtn">보고서 만들기</button>
     <span id="rptStatus" style="font-size:12px;color:#ffb84d;"></span>
   </div>
@@ -124,7 +124,7 @@ window.__bootTimer = setTimeout(function () {
 }, 20000);
 </script>
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, roundDateKST, loadStockExact, buildQtyChangeMap, isExcludedItem, deptOf, addDays, kstNow, loadDeptOverrides } from "./common.js?v=21";
+import { sb, fetchAll, renderNavbar, esc, roundDateKST, loadStockExact, buildQtyChangeMap, isExcludedItem, deptOf, addDays, kstNow, loadDeptOverrides, fillDateSelect, loadScanDates } from "./common.js?v=21";
 renderNavbar("report");
 // ===== 재고조사 비교 보고서 (날짜 1 = 과거 날짜, 날짜 2 = 비교 대상, 부서 여러 개 선택) =====
 // 표 + 그래프(CSS 막대)를 화면에 보여주고, A4 한 장 인쇄와 엑셀 다운로드를 제공한다.
@@ -317,6 +317,14 @@ function downloadReportExcel(d1, d2, selected) {
 }
 
 
+
+// 기록 있는 날짜만 고른다: 수량 입력(entries)이 있는 날짜 중 목표 날짜와 같거나 그보다 이른 가장 최근 날짜.
+const pickRecordDate = (list, target) => {
+    const rec = (list || []).filter(x => x.entries > 0).map(x => x.date).sort().reverse();
+    if (rec.includes(target)) return target;
+    const before = rec.filter(d => d <= target);
+    return before[0] || rec[0] || target;
+};
 const LOG_COL = "scan_log";
 const SPLIT_DEPTS = ["1F(가공생산)", "청우"];
 const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
@@ -395,8 +403,12 @@ $("copyReportBtn").onclick = async () => {
 // 열리면 바로 기본 날짜(날짜 1: 어제, 날짜 2: 전월 같은 날짜)로 보고서를 만든다.
 (async () => {
     try { await loadDeptOverrides(); } catch (e) { console.error(e); }
-    $("rptDate1").value = addDays(roundDateKST(), -1);
-    $("rptDate2").value = addMonths($("rptDate1").value, -1);
+    let dates = [];
+    try { dates = await loadScanDates(); } catch (e) { console.error(e); }
+    const d1 = pickRecordDate(dates, addDays(roundDateKST(), -1));
+    fillDateSelect($("rptDate1"), dates, d1, "entry");
+    const d2 = pickRecordDate(dates, addMonths($("rptDate1").value || d1, -1));
+    fillDateSelect($("rptDate2"), dates, d2, "entry");
     buildReport();
 })();
 
