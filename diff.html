@@ -53,7 +53,7 @@ th{background:#222;color:#aaa;font-size:12px;}
 <div id="content"><div class="empty">불러오는 중...</div></div>
 
 <script type="module">
-import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, isExcludedItem, effDept, DEPARTMENTS_W, makeDeptPicker, loadDeptOverrides } from "./common.js?v=17";
+import { sb, wrap, fetchAll, renderNavbar, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, isExcludedItem, effDept, DEPARTMENTS_W, makeDeptPicker } from "./common.js?v=9";
 renderNavbar("diff");
 
 const STOCK_COL = "stock";
@@ -105,7 +105,6 @@ async function loadData(){
     content.innerHTML = '<div class="empty">불러오는 중...</div>';
     summary.textContent = "불러오는 중...";
     try {
-        await loadDeptOverrides(); // 부서 수동 변경(dept_override)도 필터에 반영. 표가 없어도 계속 진행한다.
         // 선택한 회차 날짜의 재고(그날 가장 최근 실행분)와 비교
         const want = (runDate === dateInput.value && runInput.value) ? runInput.value : "first";
         stockInfo = await loadStockForRound(dateInput.value, want);
