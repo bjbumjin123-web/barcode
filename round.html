@@ -67,6 +67,13 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 .rpt-note{font-size:12px;color:#888;line-height:1.6;margin-top:6px;}
 .rpt-empty{font-size:12px;color:#888;padding:8px 0;}
 .rpt-foot{font-size:11px;color:#888;margin-top:12px;line-height:1.6;}
+.rpt-concl{background:#16222c;border:1px solid #2f5b7a;border-radius:8px;padding:10px 12px;margin:8px 0;}
+.rpt-concl-title{font-size:13px;font-weight:bold;margin-bottom:4px;}
+.rpt-concl ul{margin:0;padding-left:18px;font-size:13px;line-height:1.6;}
+.rpt-status-graph .rpt-bar-label{width:280px;}
+.rpt-note-gap{height:18px;}
+.rpt-note-block .rpt-note-input{width:100%;box-sizing:border-box;min-height:120px;padding:10px 12px;font-size:13px;line-height:28px;color:#111;background-color:#fffdf0;background-image:repeating-linear-gradient(transparent,transparent 27px,#d8cf9e 28px);border:1px solid #c9a227;border-radius:6px;resize:vertical;}
+
 #reportPrint{display:none;}
 @media print{
   @page{size:A4;margin:0;}
@@ -76,6 +83,13 @@ input.lk{width:20px;height:20px;cursor:pointer;}
   #reportPrint .rpt-bar-row,#reportPrint .rpt-table tr{break-inside:avoid;page-break-inside:avoid;}
   #reportPrint .rpt-sec{break-after:avoid;page-break-after:avoid;}
   #reportPrint .rpt-block{break-inside:avoid;page-break-inside:avoid;}
+  #reportPrint .rpt-block-break{break-inside:auto;page-break-inside:auto;}
+  #reportPrint .rpt-concl{background:#eef5fb !important;border:1px solid #999 !important;color:#000;}
+  #reportPrint .rpt-concl-title{color:#000;}
+  #reportPrint .rpt-note-block{border:1px solid #999;border-radius:6px;padding:8px 10px;}
+  #reportPrint .rpt-note-input{border:0;background:#fff !important;color:#000;width:100%;min-height:0;resize:none;overflow:visible;font-size:11px;line-height:1.6;}
+  #reportPrint .rpt-note-gap{height:18px;}
+
   #reportPrint .rpt-title{font-size:15px;color:#000;}
   #reportPrint .rpt-meta,#reportPrint .rpt-legend{color:#444;}
   #reportPrint .rpt-table{width:100%;border-collapse:collapse;font-size:11px;background:#fff;}
@@ -120,6 +134,10 @@ input.lk{width:20px;height:20px;cursor:pointer;}
     <div style="margin-bottom:8px;">
       <div style="font-size:12px;color:#aaa;margin-bottom:4px;">부서 (여러 개 선택 · 기본: 1F·자재·주조·청우) <button type="button" id="rptDeptAll" style="padding:2px 8px;font-size:11px;">다 선택</button> <button type="button" id="rptDeptNone" style="padding:2px 8px;font-size:11px;">다 해제</button></div>
       <div id="rptDeptPick" style="display:flex;flex-wrap:wrap;gap:6px;font-size:12px;"><span style="color:#888;">보고서 만들기를 누르면 부서 목록이 나옵니다.</span></div>
+    </div>
+    <div style="margin-bottom:8px;">
+      <div style="font-size:12px;color:#aaa;margin-bottom:4px;">추이 날짜 (LOT 100개 이상 조사한 날짜 · 최근 5개 기본 선택)</div>
+      <div id="rptTrendPick" style="display:flex;flex-wrap:wrap;gap:6px;font-size:12px;max-height:110px;overflow-y:auto;border:1px solid #2a2a2a;border-radius:6px;padding:6px;"><span style="color:#888;">보고서 만들기를 누르면 날짜 목록이 나옵니다.</span></div>
     </div>
     <div id="reportBody"></div>
     <div style="margin-top:12px;text-align:right;display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;">
@@ -805,23 +823,155 @@ const rptTop3 = counts => Object.keys(counts || {}).sort((a, b) => (counts[b] ||
 const rptTop3Ranked = counts => rptTop3(counts).map((x, i) => `${i + 1}위 ${x}`);
 const rptTop3Cell = (n, counts) => n > 0 ? `${fmt(n)}건<br>${rptTop3Ranked(counts).join("<br>") || "-"}` : "-";
 
+// 결론: 데이터에서 자동 생성한다. 숫자는 화면·복사·엑셀과 같은 계산(rptSum/rptPct/rptStatusCounts)을 쓴다.
+function rptConclusionLines(d1, d2, selected) {
+    const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
+    if (s1.total + s2.total <= 0) return [];
+    const p1 = rptPct(s1.done + s1.partial, s1.total), p2 = rptPct(s2.done + s2.partial, s2.total);
+    const dpp = Math.round((p2 - p1) * 10) / 10;
+    const lines = [];
+    lines.push(`전체 완료율 ${p1}% → ${p2}% (${dpp >= 0 ? "+" : ""}${dpp}%p), 미확인 ${fmt(s1.unchecked)}건 → ${fmt(s2.unchecked)}건으로 ${s2.unchecked < s1.unchecked ? "감소했습니다" : s2.unchecked > s1.unchecked ? "증가했습니다" : "변동이 없었습니다"}.`);
+    const deptKeys = [...selected].filter(k => d1.depts[k] || d2.depts[k]);
+    const gains = deptKeys.map(k => {
+        const a = d1.depts[k] || { total: 0, done: 0 }, b = d2.depts[k] || { total: 0, done: 0 };
+        return { k, pa: rptPct(rptDone(a), a.total), pb: rptPct(rptDone(b), b.total) };
+    });
+    gains.sort((x, y) => ((y.pb - y.pa) - (x.pb - x.pa)) || (deptGroupOrder(x.k) - deptGroupOrder(y.k)) || x.k.localeCompare(y.k, "ko"));
+    if (gains.length) {
+        const best = gains[0];
+        const gain = Math.round((best.pb - best.pa) * 10) / 10;
+        if (gain > 0) {
+            const ca = (d1.statusByDept || {})[best.k] || {}, cb = (d2.statusByDept || {})[best.k] || {};
+            const drops = Object.keys({ ...ca, ...cb }).map(sk => ({ sk, c1: ca[sk] || 0, c2: cb[sk] || 0 }))
+                .filter(x => x.c1 - x.c2 > 0)
+                .sort((x, y) => ((y.c1 - y.c2) - (x.c1 - x.c2)) || ((y.c1 + y.c2) - (x.c1 + x.c2)) || x.sk.localeCompare(y.sk, "ko"));
+            const drv = drops[0];
+            lines.push(`${best.k}가 ${best.pa}% → ${best.pb}%로 가장 크게 개선됐습니다.` + (drv ? ` (미확인 중 ${drv.sk} ${fmt(drv.c1)}건 → ${fmt(drv.c2)}건)` : ""));
+        } else {
+            const top = gains.slice().sort((x, y) => (y.pb - x.pb) || (deptGroupOrder(x.k) - deptGroupOrder(y.k)) || x.k.localeCompare(y.k, "ko"))[0];
+            lines.push(`완료율이 가장 높은 부서는 ${top.k} ${top.pb}%입니다.`);
+        }
+    }
+    if (s2.unchecked > 0) {
+        const sc2 = rptStatusCounts(d2, selected);
+        const sStar = Object.keys(sc2).sort((a, b) => ((sc2[b] || 0) - (sc2[a] || 0)) || a.localeCompare(b, "ko"))[0];
+        const kStar = sStar ? deptKeys.slice().sort((a, b) => (((d2.statusByDept || {})[b] || {})[sStar] || 0) - (((d2.statusByDept || {})[a] || {})[sStar] || 0) || (deptGroupOrder(a) - deptGroupOrder(b)) || a.localeCompare(b, "ko"))[0] : null;
+        if (sStar && kStar) {
+            const n = sc2[sStar] || 0;
+            const m = ((d2.statusByDept || {})[kStar] || {})[sStar] || 0;
+            const u = (d2.depts[kStar] || {}).unchecked || 0;
+            lines.push(`남은 미확인의 가장 큰 상태는 ${sStar} ${fmt(n)}건(${kStar} ${fmt(m)}건)으로, ${kStar} 미확인 ${fmt(u)}건의 핵심입니다.`);
+        }
+    }
+    const sc2b = rptStatusCounts(d2, selected);
+    const nReal = sc2b["실적생성"] || 0;
+    if (nReal > 0) {
+        const parts = deptKeys
+            .map(k => ({ k, c: ((d2.statusByDept || {})[k] || {})["실적생성"] || 0 }))
+            .filter(x => x.c > 0)
+            .sort((a, b) => (deptGroupOrder(a.k) - deptGroupOrder(b.k)) || a.k.localeCompare(b.k, "ko"))
+            .slice(0, 2)
+            .map(x => `${x.k} ${fmt(x.c)}건`);
+        lines.push(`미확인인데 실적생성 상태인 LOT이 ${fmt(nReal)}건(${parts.join("·")}) 남아 확인이 필요합니다.`);
+    }
+    return lines;
+}
+
+// 추이 날짜: LOT 100개 이상 조사한 날짜(lots 필드, 'LOT N개' 수치)만 대상으로 한다.
+// 기본 날짜 선택의 100건 규칙과 같은 기준이다. 목록은 전부 보여주고 최근 5개를 기본 선택한다.
+// 선택은 체크박스로 바꾸며, 바뀐 선택이 그래프·복사·엑셀에 그대로 반영된다.
+let rptTrendDates = [];      // 대상 날짜(최근 날짜가 먼저)
+let rptTrendStats = {};      // 날짜 -> loadRoundStats 결과
+let rptTrendSelected = new Set();
+let rptTrendFailed = false;
+async function rptLoadTrendState(d1, d2) {
+    rptTrendDates = []; rptTrendStats = {}; rptTrendSelected = new Set(); rptTrendFailed = false;
+    try {
+        const dates = await loadScanDates();
+        const rec = [...new Set((dates || []).filter(x => (x.lots || 0) >= 100).map(x => x.date))].sort().reverse();
+        rptTrendDates = rec;
+        rptTrendSelected = new Set(rec.slice(0, 5));
+        for (const ds of rptTrendSelected) {
+            if (ds === d1.date) rptTrendStats[ds] = d1;
+            else if (ds === d2.date) rptTrendStats[ds] = d2;
+            else rptTrendStats[ds] = await loadRoundStats(ds);
+        }
+    } catch (e) { console.error("비교 보고서: 추이 날짜 조회 실패", e); rptTrendFailed = true; }
+}
+function rptTrendList() {
+    if (rptTrendFailed) return null;
+    return [...rptTrendSelected].sort().map(ds => rptTrendStats[ds]).filter(Boolean);
+}
+function rptRenderTrendPick() {
+    const el = document.getElementById("rptTrendPick");
+    if (!el) return;
+    if (rptTrendFailed) { el.innerHTML = '<span style="color:#888;">추이 날짜를 불러오지 못했습니다.</span>'; return; }
+    if (!rptTrendDates.length) { el.innerHTML = '<span style="color:#888;">100건 이상 조사한 날짜가 없습니다.</span>'; return; }
+    el.innerHTML = rptTrendDates.map(ds => `<label style="white-space:nowrap;"><input type="checkbox" class="rpt-trend-cb" value="${esc(ds)}"${rptTrendSelected.has(ds) ? " checked" : ""}> ${esc(ds)}</label>`).join("");
+    el.querySelectorAll(".rpt-trend-cb").forEach(cb => cb.onchange = () => { rptToggleTrendDate(cb.value, cb.checked); });
+}
+async function rptToggleTrendDate(ds, on) {
+    if (on) {
+        rptTrendSelected.add(ds);
+        if (!rptTrendStats[ds]) {
+            try { rptTrendStats[ds] = await loadRoundStats(ds); }
+            catch (e) { console.error("비교 보고서: 추이 날짜 조회 실패", e); rptTrendSelected.delete(ds); rptRenderTrendPick(); return; }
+        }
+    } else rptTrendSelected.delete(ds);
+    rptRender();
+}
+
+// 작성 보고: 입력 칸 내용을 이 브라우저에 저장하고, 다시 그릴 때마다 복원한다. 복사·엑셀에는 들어가지 않는다.
+const RPT_NOTE_KEY = "rptNote";
+function rptGrowNote(ta) { try { ta.style.height = "auto"; ta.style.height = Math.max(120, ta.scrollHeight) + "px"; } catch (e) {} }
+function rptInitNote(scope) {
+    const root = scope || document;
+    root.querySelectorAll(".rpt-note-input").forEach(ta => {
+        if (!ta.dataset.rptBound) {
+            ta.dataset.rptBound = "1";
+            ta.addEventListener("input", () => { try { localStorage.setItem(RPT_NOTE_KEY, ta.value); } catch (e) {} rptGrowNote(ta); });
+        }
+        try { ta.value = localStorage.getItem(RPT_NOTE_KEY) || ""; } catch (e) { ta.value = ""; }
+        rptGrowNote(ta);
+    });
+}
+
+
 // 그래프: 부서별 완료율 막대 2개(날짜 1 파랑 / 날짜 2 주황) + 상태별 건수 막대 2개
 const rptBarPair = (label, v1, w1, t1, v2, w2, t2) =>
     `<div class="rpt-bar-row"><span class="rpt-bar-label">${esc(label)}</span>` +
     `<span class="rpt-bar-bg"><i class="rpt-bar" style="display:block;width:${Math.max(0, Math.min(100, w1))}%;"></i></span><span class="rpt-bar-val">${esc(t1)}</span>` +
     `<span class="rpt-bar-bg"><i class="rpt-bar2" style="display:block;width:${Math.max(0, Math.min(100, w2))}%;"></i></span><span class="rpt-bar-val">${esc(t2)}</span></div>`;
 
-function buildReportView(d1, d2, selected) {
+function buildReportView(d1, d2, selected, trend = []) {
     const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
     const p1 = rptPct(s1.done + s1.partial, s1.total), p2 = rptPct(s2.done + s2.partial, s2.total);
     const dpp = Math.round((p2 - p1) * 10) / 10;
     const g1 = rptGoneOf(d1, selected), g2 = rptGoneOf(d2, selected);
+    const concl = rptConclusionLines(d1, d2, selected);
     let h = `<div class="rpt-wrap"><h2 class="rpt-title">재고조사 비교 보고서</h2>` +
-        `<div class="rpt-meta">날짜 1: <b>${esc(d1.date)}</b>${d1.hasStock ? "" : " (재고 없음)"} · 날짜 2: <b>${esc(d2.date)}</b>${d2.hasStock ? "" : " (재고 없음)"} · 부서: ${esc(sel.length ? sel.join(", ") : "(선택 없음)")} · 작성: ${esc(kstNow())} (KST)</div>` +
-        `<div class="rpt-lead">전체 조사 완료율: 날짜 1 <b>${p1}%</b> (${fmt(s1.done + s1.partial)} / ${fmt(s1.total)}건) · 날짜 2 <b>${p2}%</b> (${fmt(s2.done + s2.partial)} / ${fmt(s2.total)}건) → <b>${dpp >= 0 ? "+" : ""}${dpp}%p</b>. 미확인 ${fmt(s1.unchecked)}건 → ${fmt(s2.unchecked)}건, 분할 진행 ${fmt(s1.partial)}건 → ${fmt(s2.partial)}건.</div>` +
+        `<div class="rpt-meta">날짜 1: <b>${esc(d1.date)}</b>${d1.hasStock ? "" : " (재고 없음)"} · 날짜 2: <b>${esc(d2.date)}</b>${d2.hasStock ? "" : " (재고 없음)"} · 부서: ${esc(sel.length ? sel.join(", ") : "(선택 없음)")} · 작성: ${esc(kstNow())} (KST)</div>`;
+    if (concl.length) h += `<div class="rpt-block rpt-concl"><div class="rpt-concl-title">결론</div><ul>${concl.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>`;
+    h += `<div class="rpt-lead">전체 조사 완료율: 날짜 1 <b>${p1}%</b> (${fmt(s1.done + s1.partial)} / ${fmt(s1.total)}건) · 날짜 2 <b>${p2}%</b> (${fmt(s2.done + s2.partial)} / ${fmt(s2.total)}건) → <b>${dpp >= 0 ? "+" : ""}${dpp}%p</b>. 미확인 ${fmt(s1.unchecked)}건 → ${fmt(s2.unchecked)}건, 분할 진행 ${fmt(s1.partial)}건 → ${fmt(s2.partial)}건.</div>` +
         `<div class="rpt-legend"><span><i class="rpt-dot" style="background:#4fc3ff;"></i> 날짜 1 (${esc(d1.date)})</span> <span><i class="rpt-dot" style="background:#ffb84d;"></i> 날짜 2 (${esc(d2.date)})</span></div>`;
+    const trendList = Array.isArray(trend) ? trend : null;
+    if (trendList && trendList.length) {
+        h += `<div class="rpt-block"><div class="rpt-sec">전체 완료율 추이</div>`;
+        trendList.forEach((st, i) => {
+            const s = rptSum(st, selected);
+            const p = rptPct(s.done + s.partial, s.total);
+            const hasData = st.hasStock && s.total > 0;
+            const label = `${i + 1}차 (${st.date})` + (st.hasStock ? "" : " (재고 없음)");
+            h += `<div class="rpt-bar-row"><span class="rpt-bar-label">${esc(label)}</span><span class="rpt-bar-bg"><i class="rpt-bar" style="display:block;width:${hasData ? p : 0}%;"></i></span><span class="rpt-bar-val">${hasData ? p + "%" : "—"}</span></div>`;
+        });
+        h += `</div>`;
+    } else if (trendList === null) {
+        h += `<div class="rpt-block"><div class="rpt-sec">전체 완료율 추이</div><div class="rpt-empty">추이를 불러오지 못했습니다.</div></div>`;
+    } else {
+        h += `<div class="rpt-block"><div class="rpt-sec">전체 완료율 추이</div><div class="rpt-empty">선택한 추이 날짜가 없습니다.</div></div>`;
+    }
     h += `<div class="rpt-block"><div class="rpt-sec">부서별 조사 완료율 (그래프)</div>`;
     const deptKeys = sel.filter(k => d1.depts[k] || d2.depts[k]).sort((a, b) => ((d1.depts[b] || d2.depts[b] || {}).total || 0) - ((d1.depts[a] || d2.depts[a] || {}).total || 0));
     if (!deptKeys.length) h += `<div class="rpt-empty">선택한 부서의 데이터가 없습니다.</div>`;
@@ -847,30 +997,27 @@ function buildReportView(d1, d2, selected) {
     const stTop = stKeys.slice(0, 8);
     const stRest1 = stKeys.slice(8).reduce((s, k) => s + (sc1[k] || 0), 0);
     const stRest2 = stKeys.slice(8).reduce((s, k) => s + (sc2[k] || 0), 0);
-    h += `</div><div class="rpt-block"><div class="rpt-sec">미확인 LOT 상태별 비교 (표 + 그래프)</div><table class="rpt-table"><thead><tr><th>LOT상태</th><th>날짜 1</th><th>날짜 2</th><th>증감</th></tr></thead><tbody>`;
-    stTop.forEach(k => {
-        const a = sc1[k] || 0, b = sc2[k] || 0;
-        h += `<tr><td>${esc(k)}</td><td>${fmt(a)}건</td><td>${fmt(b)}건</td><td>${b - a >= 0 ? "+" : ""}${fmt(b - a)}건</td></tr>`;
+    h += `</div><div class="rpt-block"><div class="rpt-sec">미확인 LOT 상태별 비교 (그래프)</div><div class="rpt-status-graph">`;
+    const stRows = stTop.map(k => [k, sc1[k] || 0, sc2[k] || 0]);
+    if (stKeys.length > 8) stRows.push([`기타 ${stKeys.length - 8}개 상태`, stRest1, stRest2]);
+    const maxSt = Math.max(...stRows.map(r => Math.max(r[1], r[2])), 1);
+    stRows.forEach(([k, a, b]) => {
+        const dl = b - a;
+        h += rptBarPair(`${k}(${dl >= 0 ? "+" : ""}${fmt(dl)}건)`, 0, a / maxSt * 100, a + "건", 0, b / maxSt * 100, b + "건");
     });
-    if (stKeys.length > 8) h += `<tr><td>기타 ${stKeys.length - 8}개 상태</td><td>${fmt(stRest1)}건</td><td>${fmt(stRest2)}건</td><td>${stRest2 - stRest1 >= 0 ? "+" : ""}${fmt(stRest2 - stRest1)}건</td></tr>`;
-    h += `</tbody></table>`;
-    const maxSt = Math.max(...stTop.map(k => Math.max(sc1[k] || 0, sc2[k] || 0)), 1);
-    stTop.forEach(k => {
-        const a = sc1[k] || 0, b = sc2[k] || 0;
-        h += rptBarPair(k, 0, a / maxSt * 100, a + "건", 0, b / maxSt * 100, b + "건");
-    });
-    h += `</div><div class="rpt-block"><div class="rpt-sec">미확인 부서별 한 줄 요약 (상태별 전수)</div><table class="rpt-table"><thead><tr><th>부서</th><th>날짜 1 미확인</th><th>날짜 2 미확인</th></tr></thead><tbody>`;
+    h += `</div>`;
+    h += `</div><div class="rpt-block rpt-block-break"><div class="rpt-sec">미확인 부서별 한 줄 요약 (상태별 전수)</div><table class="rpt-table"><thead><tr><th>부서</th><th>날짜 1 미확인</th><th>날짜 2 미확인</th></tr></thead><tbody>`;
     deptKeys.forEach(k => {
         const a = d1.depts[k] || { unchecked: 0 }, b = d2.depts[k] || { unchecked: 0 };
         const ca = (d1.statusByDept || {})[k] || {}, cb = (d2.statusByDept || {})[k] || {};
         h += `<tr><td>${esc(k)}</td><td>${rptTop3Cell(a.unchecked, ca)}</td><td>${rptTop3Cell(b.unchecked, cb)}</td></tr>`;
     });
-    h += `</tbody></table>`;
-    h += `</div><div class="rpt-foot">※ 과거 재고 스냅샷은 수정하지 않고 조회만으로 비교했습니다. 분할 진행(1F·청우 누적 미달)은 조사 완료에 포함했습니다. 완료는 그날 한 번이라도 인식한 LOT입니다.</div></div>`;
+    h += `</tbody></table></div><div class="rpt-note-gap"></div><div class="rpt-block rpt-block-break rpt-note-block"><div class="rpt-sec">작성 보고</div><textarea class="rpt-note-input" placeholder="여기에 직접 입력하세요." rows="5"></textarea></div>`;
+    h += `<div class="rpt-foot">※ 과거 재고 스냅샷은 수정하지 않고 조회만으로 비교했습니다. 분할 진행(1F·청우 누적 미달)은 조사 완료에 포함했습니다. 완료는 그날 한 번이라도 인식한 LOT입니다.</div></div>`;
     return h;
 }
 
-function buildReportPlainText(d1, d2, selected) {
+function buildReportPlainText(d1, d2, selected, trend = []) {
     const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
@@ -878,6 +1025,17 @@ function buildReportPlainText(d1, d2, selected) {
     const dpp = Math.round((p2 - p1) * 10) / 10;
     const L = [];
     L.push(`[재고조사 비교 보고서] 날짜 1: ${d1.date} / 날짜 2: ${d2.date} / 부서: ${sel.length ? sel.join(", ") : "(선택 없음)"}`);
+    const conclT = rptConclusionLines(d1, d2, selected);
+    if (conclT.length) { L.push("[결론]"); conclT.forEach(x => L.push(`- ${x}`)); }
+    if (Array.isArray(trend) && trend.length) {
+        L.push("추이:");
+        trend.forEach(st => {
+            const s = rptSum(st, selected);
+            const p = rptPct(s.done + s.partial, s.total);
+            L.push(st.hasStock && s.total > 0 ? `- ${st.date}: ${p}% (${s.done + s.partial}/${s.total}건)` : `- ${st.date}: 재고 없음`);
+        });
+    } else if (trend === null) L.push("추이: 불러오지 못했습니다.");
+    else if (Array.isArray(trend)) L.push("추이: 선택한 추이 날짜가 없습니다.");
     L.push(`전체: 날짜 1 ${s1.done + s1.partial}건 / ${s1.total}건 (${p1}%), 날짜 2 ${s2.done + s2.partial}건 / ${s2.total}건 (${p2}%) → ${dpp >= 0 ? "+" : ""}${dpp}%p. 미확인 ${s1.unchecked}건 → ${s2.unchecked}건, 분할 진행 ${s1.partial}건 → ${s2.partial}건.`);
     L.push("부서별:");
     sel.forEach(k => {
@@ -942,7 +1100,7 @@ async function rptSaveXlsx(wb, filename) {
 }
 
 // 서식 있는 엑셀 다운로드 (ExcelJS): 제목·색·테두리·굵은 합계·막대(█ 문자)를 넣어 인쇄물과 같은 모양으로 만든다.
-async function downloadReportExcelFormatted(d1, d2, selected) {
+async function downloadReportExcelFormatted(d1, d2, selected, trend = []) {
     const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
@@ -983,6 +1141,25 @@ async function downloadReportExcelFormatted(d1, d2, selected) {
     merged("재고조사 비교 보고서", { bold: true, size: 16, height: 30 });
     merged(`날짜 1: ${d1.date} · 날짜 2: ${d2.date} · 부서: ${sel.length ? sel.join(", ") : "(선택 없음)"} · 작성: ${kstNow()} (KST)`);
     merged(`전체 조사 완료율: 날짜 1 ${p1}% (${fmt(s1.done + s1.partial)} / ${fmt(s1.total)}건) · 날짜 2 ${p2}% (${fmt(s2.done + s2.partial)} / ${fmt(s2.total)}건) → ${dpp >= 0 ? "+" : ""}${dpp}%p. 미확인 ${fmt(s1.unchecked)}건 → ${fmt(s2.unchecked)}건, 분할 진행 ${fmt(s1.partial)}건 → ${fmt(s2.partial)}건.`);
+    const conclX = rptConclusionLines(d1, d2, selected);
+    if (conclX.length) {
+        merged("결론", { bold: true, fill: SEC_FILL });
+        conclX.forEach(x => merged(x));
+    }
+    if (Array.isArray(trend) && trend.length) {
+        merged("전체 완료율 추이", { bold: true, fill: SEC_FILL });
+        headRow(["날짜", "완료", "전체", "완료율"]);
+        trend.forEach(st => {
+            const s = rptSum(st, selected);
+            const p = rptPct(s.done + s.partial, s.total);
+            const row = ws.addRow(st.hasStock && s.total > 0 ? [st.date, s.done + s.partial, s.total, p + "%"] : [st.date, "재고 없음", "", ""]);
+            row.eachCell(c => { c.border = BORDER; c.font = { size: 11 }; c.alignment = { vertical: "middle", horizontal: "center" }; });
+            row.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
+        });
+    } else if (Array.isArray(trend)) {
+        merged("전체 완료율 추이", { bold: true, fill: SEC_FILL });
+        merged("선택한 추이 날짜가 없습니다.");
+    }
     merged("부서별 비교", { bold: true, fill: SEC_FILL });
     headRow(["부서", "날짜 1 완료 / 전체", "날짜 1 완료율", "날짜 2 완료 / 전체", "날짜 2 완료율", "증감", "미확인 1 → 2", "사라짐 1 → 2"]);
     const deptRows = [];
@@ -1007,22 +1184,31 @@ async function downloadReportExcelFormatted(d1, d2, selected) {
     merged(`분할 진행 (완료에 포함): 날짜1 ${fmt(s1.partial)}건, 날짜2 ${fmt(s2.partial)}건.`);
     const g1 = rptGoneOf(d1, selected), g2 = rptGoneOf(d2, selected);
     merged(`다음 날 사라진 LOT (미확인 LOT만): 날짜1 ${g1.length}건 (목록에서 사라짐 ${g1.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g1.filter(x => x.reason === "수량 0").length}건) · 날짜2 ${g2.length}건 (사라짐 ${g2.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g2.filter(x => x.reason === "수량 0").length}건). '사라짐'은 다음 날 재고 목록에 없다는 뜻이며, 전산 삭제 여부는 따로 확인해야 합니다. 사라진 LOT 목록은 '사라진LOT_날짜1/날짜2' 시트에 있습니다.`);
-    merged("미확인 LOT 상태별 비교", { bold: true, fill: SEC_FILL });
-    headRow(["LOT상태", "날짜 1", "날짜 2", "증감"]);
+    merged("미확인 LOT 상태별 비교 (그래프)", { bold: true, fill: SEC_FILL });
+    headRow(["LOT상태", "날짜 1", "날짜 1 막대", "날짜 2", "날짜 2 막대", "증감"]);
     const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
-    stKeys.slice(0, 8).forEach(k => {
-        const a = sc1[k] || 0, b = sc2[k] || 0;
-        const row = ws.addRow([k, `${fmt(a)}건`, `${fmt(b)}건`, `${b - a >= 0 ? "+" : ""}${fmt(b - a)}건`]);
-        row.eachCell(c => { c.border = BORDER; c.font = { size: 11 }; c.alignment = { vertical: "middle", horizontal: "center" }; });
-        row.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
-    });
+    const stRowsX = stKeys.slice(0, 8).map(k => [k, sc1[k] || 0, sc2[k] || 0]);
     if (stKeys.length > 8) {
-        const r1 = stKeys.slice(8).reduce((s, k) => s + (sc1[k] || 0), 0);
-        const r2 = stKeys.slice(8).reduce((s, k) => s + (sc2[k] || 0), 0);
-        const row = ws.addRow([`기타 ${stKeys.length - 8}개 상태`, `${fmt(r1)}건`, `${fmt(r2)}건`, `${r2 - r1 >= 0 ? "+" : ""}${fmt(r2 - r1)}건`]);
+        const r1x = stKeys.slice(8).reduce((s, k) => s + (sc1[k] || 0), 0);
+        const r2x = stKeys.slice(8).reduce((s, k) => s + (sc2[k] || 0), 0);
+        stRowsX.push([`기타 ${stKeys.length - 8}개 상태`, r1x, r2x]);
+    }
+    const maxStX = Math.max(...stRowsX.map(r => Math.max(r[1], r[2])), 1);
+    const countBar = (n, max, color) => {
+        const bl = Math.round(n / max * 10);
+        return { text: (bl > 0 ? "█".repeat(bl) + " " : "") + fmt(n) + "건", color };
+    };
+    stRowsX.forEach(([k, a, b]) => {
+        const c1x = countBar(a, maxStX, "FF4287F5"), c2x = countBar(b, maxStX, "FFF0932B");
+        const dlx = b - a;
+        const row = ws.addRow([`${k}(${dlx >= 0 ? "+" : ""}${fmt(dlx)}건)`, `${fmt(a)}건`, c1x.text, `${fmt(b)}건`, c2x.text, `${dlx >= 0 ? "+" : ""}${fmt(dlx)}건`]);
         row.eachCell(c => { c.border = BORDER; c.font = { size: 11 }; c.alignment = { vertical: "middle", horizontal: "center" }; });
         row.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
-    }
+        row.getCell(3).font = { size: 11, color: { argb: c1x.color } };
+        row.getCell(3).alignment = { vertical: "middle", horizontal: "left" };
+        row.getCell(5).font = { size: 11, color: { argb: c2x.color } };
+        row.getCell(5).alignment = { vertical: "middle", horizontal: "left" };
+    });
     merged("미확인 부서별 한 줄 요약 (상태별 전수)", { bold: true, fill: SEC_FILL });
     headRow(["부서", "날짜 1 미확인", "날짜 2 미확인"]);
     const sumRich = (n, counts) => {
@@ -1069,15 +1255,15 @@ async function downloadReportExcelFormatted(d1, d2, selected) {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
-async function downloadReportExcel(d1, d2, selected) {
+async function downloadReportExcel(d1, d2, selected, trend = []) {
     if (typeof ExcelJS !== "undefined") {
-        try { await downloadReportExcelFormatted(d1, d2, selected); return; }
+        try { await downloadReportExcelFormatted(d1, d2, selected, trend); return; }
         catch (e) { console.error("서식 있는 엑셀 생성 실패(기본 엑셀로 계속)", e); }
     }
-    downloadReportExcelPlain(d1, d2, selected);
+    downloadReportExcelPlain(d1, d2, selected, trend);
 }
 
-function downloadReportExcelPlain(d1, d2, selected) {
+function downloadReportExcelPlain(d1, d2, selected, trend = []) {
     const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
@@ -1111,6 +1297,23 @@ function downloadReportExcelPlain(d1, d2, selected) {
         const ca = (d1.statusByDept || {})[k] || {}, cb = (d2.statusByDept || {})[k] || {};
         rows.push([k, sumCell(a.unchecked, ca), sumCell(b.unchecked, cb)]);
     });
+    const conclP = rptConclusionLines(d1, d2, selected);
+    const extraP = [];
+    if (conclP.length) { extraP.push(["결론"]); conclP.forEach(x => extraP.push([x])); extraP.push([]); }
+    if (Array.isArray(trend) && trend.length) {
+        extraP.push(["전체 완료율 추이", "완료", "전체", "완료율"]);
+        trend.forEach(st => {
+            const s = rptSum(st, selected);
+            const p = rptPct(s.done + s.partial, s.total);
+            extraP.push(st.hasStock && s.total > 0 ? [st.date, s.done + s.partial, s.total, p + "%"] : [st.date, "재고 없음", "", ""]);
+        });
+        extraP.push([]);
+    } else if (Array.isArray(trend)) {
+        extraP.push(["전체 완료율 추이"]);
+        extraP.push(["선택한 추이 날짜가 없습니다."]);
+        extraP.push([]);
+    }
+    rows.splice(6, 0, ...extraP);
     const wb = XLSX.utils.book_new();
     // 엑셀 여백은 SheetJS가 저장한다. A4·가로 맞춤은 저장할 때 시트 XML에 넣는다(rptSaveXlsx).
     const rptPrintSheet = ws => {
@@ -1141,7 +1344,8 @@ function rptRenderActions() {
 }
 function rptRender() {
     if (!rptStats) return;
-    rptEls.body().innerHTML = buildReportView(rptStats.d1, rptStats.d2, rptSelected);
+    rptEls.body().innerHTML = buildReportView(rptStats.d1, rptStats.d2, rptSelected, rptTrendList());
+    rptInitNote(rptEls.body());
     rptRenderActions();
 }
 function rptRenderDeptPick() {
@@ -1188,6 +1392,8 @@ document.getElementById("buildReportBtn").onclick = async () => {
         const d1 = await loadRoundStats(d1s);
         const d2 = await loadRoundStats(d2s);
         rptStats = { d1, d2 };
+        await rptLoadTrendState(d1, d2);
+        rptRenderTrendPick();
         rptSelected = rptDefaultSelected([...Object.keys(d1.depts), ...Object.keys(d2.depts)]);
         rptRenderDeptPick();
         rptRender();
@@ -1201,16 +1407,17 @@ document.getElementById("buildReportBtn").onclick = async () => {
 };
 document.getElementById("printReportBtn").onclick = () => {
     if (!rptStats) return;
-    document.getElementById("reportPrint").innerHTML = buildReportView(rptStats.d1, rptStats.d2, rptSelected);
+    document.getElementById("reportPrint").innerHTML = buildReportView(rptStats.d1, rptStats.d2, rptSelected, rptTrendList());
+    rptInitNote(document.getElementById("reportPrint"));
     window.print();
 };
 document.getElementById("excelReportBtn").onclick = () => {
     if (!rptStats) return;
-    downloadReportExcel(rptStats.d1, rptStats.d2, rptSelected);
+    downloadReportExcel(rptStats.d1, rptStats.d2, rptSelected, rptTrendList());
 };
 document.getElementById("copyReportBtn").onclick = async () => {
     if (!rptStats) return;
-    const txt = buildReportPlainText(rptStats.d1, rptStats.d2, rptSelected);
+    const txt = buildReportPlainText(rptStats.d1, rptStats.d2, rptSelected, rptTrendList());
     try { await navigator.clipboard.writeText(txt); alert("보고서를 복사했습니다."); }
     catch (e) {
         const ta = document.createElement("textarea");
