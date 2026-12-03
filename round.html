@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>실사 현황</title>
 <script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <style>
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;}
@@ -117,7 +118,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
       <span id="rptStatus" style="font-size:12px;color:#ffb84d;"></span>
     </div>
     <div style="margin-bottom:8px;">
-      <div style="font-size:12px;color:#aaa;margin-bottom:4px;">부서 (여러 개 선택 · 기본: 2F·대기 품목 제외) <button type="button" id="rptDeptAll" style="padding:2px 8px;font-size:11px;">다 선택</button> <button type="button" id="rptDeptNone" style="padding:2px 8px;font-size:11px;">다 해제</button></div>
+      <div style="font-size:12px;color:#aaa;margin-bottom:4px;">부서 (여러 개 선택 · 기본: 1F·자재·주조·청우) <button type="button" id="rptDeptAll" style="padding:2px 8px;font-size:11px;">다 선택</button> <button type="button" id="rptDeptNone" style="padding:2px 8px;font-size:11px;">다 해제</button></div>
       <div id="rptDeptPick" style="display:flex;flex-wrap:wrap;gap:6px;font-size:12px;"><span style="color:#888;">보고서 만들기를 누르면 부서 목록이 나옵니다.</span></div>
     </div>
     <div id="reportBody"></div>
@@ -722,8 +723,8 @@ const rptDeptKey = m => deptGroupKey(m);
 const rptPct = (done, total) => total > 0 ? Math.round(done / total * 1000) / 10 : 0;
 let rptStats = null; // { d1, d2 } 각 날짜의 loadRoundStats 결과
 let rptSelected = new Set();
-// 기본 선택: 전부 고른다. '다 해제'를 누르면 모두 해제한다.
-const rptDefaultSelected = keys => new Set(keys);
+// 기본 선택: 1F(가공생산)·자재·주조·청우만 고른다. 나머지는 해제 상태로 시작한다.
+const rptDefaultSelected = keys => new Set(keys.filter(k => ["1F(가공생산)", "자재", "주조", "청우"].includes(k.split(" (")[0])));
 
 
 // 하루치 회차 통계: 그날 첫 저장분 재고(기준일 아침 재고) + 그날 스캔 기록 + 다음 날 재고 비교.
@@ -940,7 +941,143 @@ async function rptSaveXlsx(wb, filename) {
     }
 }
 
-function downloadReportExcel(d1, d2, selected) {
+// 서식 있는 엑셀 다운로드 (ExcelJS): 제목·색·테두리·굵은 합계·막대(█ 문자)를 넣어 인쇄물과 같은 모양으로 만든다.
+async function downloadReportExcelFormatted(d1, d2, selected) {
+    const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
+    const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
+    const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
+    const p1 = rptPct(s1.done + s1.partial, s1.total), p2 = rptPct(s2.done + s2.partial, s2.total);
+    const dpp = Math.round((p2 - p1) * 10) / 10;
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet("비교 보고서");
+    [24, 16, 22, 16, 22, 10, 15, 15].forEach((w, i) => { ws.getColumn(i + 1).width = w; });
+    const HDR_FILL = { type: "pattern", pattern: "solid", fgColor: { argb: "FF2F3A47" } };
+    const TOT_FILL = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE8EDF2" } };
+    const SEC_FILL = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF2F4F7" } };
+    const THIN = { style: "thin", color: { argb: "FFC8C8C8" } };
+    const BORDER = { top: THIN, left: THIN, bottom: THIN, right: THIN };
+    const estLines = s => Math.max(1, Math.ceil([...String(s)].reduce((n, ch) => n + (ch.charCodeAt(0) > 0x2e7f ? 2 : 1), 0) / 120));
+    const merged = (text, opts = {}) => {
+        const row = ws.addRow([text]);
+        ws.mergeCells(row.number, 1, row.number, 8);
+        const c = row.getCell(1);
+        c.font = { bold: !!opts.bold, size: opts.size || 11, color: { argb: "FF111111" } };
+        c.alignment = { vertical: "middle", wrapText: true };
+        row.eachCell(cc => { cc.border = BORDER; if (opts.fill) cc.fill = opts.fill; });
+        row.height = opts.height || (estLines(text) * 15 + 6);
+        return row;
+    };
+    const headRow = values => {
+        const row = ws.addRow(values);
+        row.eachCell(c => {
+            c.border = BORDER; c.fill = HDR_FILL;
+            c.font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } };
+            c.alignment = { horizontal: "center", vertical: "middle" };
+        });
+        return row;
+    };
+    const barVal = (pct, color) => {
+        const n = Math.round(Math.max(0, Math.min(100, pct)) / 10);
+        return { text: (n > 0 ? "█".repeat(n) + " " : "") + pct + "%", color };
+    };
+    merged("재고조사 비교 보고서", { bold: true, size: 16, height: 30 });
+    merged(`날짜 1: ${d1.date} · 날짜 2: ${d2.date} · 부서: ${sel.length ? sel.join(", ") : "(선택 없음)"} · 작성: ${kstNow()} (KST)`);
+    merged(`전체 조사 완료율: 날짜 1 ${p1}% (${fmt(s1.done + s1.partial)} / ${fmt(s1.total)}건) · 날짜 2 ${p2}% (${fmt(s2.done + s2.partial)} / ${fmt(s2.total)}건) → ${dpp >= 0 ? "+" : ""}${dpp}%p. 미확인 ${fmt(s1.unchecked)}건 → ${fmt(s2.unchecked)}건, 분할 진행 ${fmt(s1.partial)}건 → ${fmt(s2.partial)}건.`);
+    merged("부서별 비교", { bold: true, fill: SEC_FILL });
+    headRow(["부서", "날짜 1 완료 / 전체", "날짜 1 완료율", "날짜 2 완료 / 전체", "날짜 2 완료율", "증감", "미확인 1 → 2", "사라짐 1 → 2"]);
+    const deptRows = [];
+    sel.forEach(k => {
+        const a = d1.depts[k] || { total: 0, done: 0, unchecked: 0, gone: 0 }, b = d2.depts[k] || { total: 0, done: 0, unchecked: 0, gone: 0 };
+        const pa = rptPct(rptDone(a), a.total), pb = rptPct(rptDone(b), b.total), dp = Math.round((pb - pa) * 10) / 10;
+        const b1 = barVal(pa, "FF4287F5"), b2 = barVal(pb, "FFF0932B");
+        const row = ws.addRow([k, `${fmt(rptDone(a))} / ${fmt(a.total)}건`, b1.text, `${fmt(rptDone(b))} / ${fmt(b.total)}건`, b2.text, `${dp >= 0 ? "+" : ""}${dp}%p`, `${fmt(a.unchecked)} → ${fmt(b.unchecked)}건`, `${fmt(a.gone)} → ${fmt(b.gone)}건`]);
+        row.eachCell(c => { c.border = BORDER; c.font = { size: 11 }; c.alignment = { vertical: "middle", horizontal: "center" }; });
+        row.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
+        row.getCell(3).font = { size: 11, color: { argb: b1.color } };
+        row.getCell(3).alignment = { vertical: "middle", horizontal: "left" };
+        row.getCell(5).font = { size: 11, color: { argb: b2.color } };
+        row.getCell(5).alignment = { vertical: "middle", horizontal: "left" };
+        deptRows.push(row);
+    });
+    const tr = ws.addRow(["합계", `${fmt(s1.done + s1.partial)} / ${fmt(s1.total)}건`, barVal(p1, "FF4287F5").text, `${fmt(s2.done + s2.partial)} / ${fmt(s2.total)}건`, barVal(p2, "FFF0932B").text, `${dpp >= 0 ? "+" : ""}${dpp}%p`, `${fmt(s1.unchecked)} → ${fmt(s2.unchecked)}건`, `${fmt(s1.gone)} → ${fmt(s2.gone)}건`]);
+    tr.eachCell(c => { c.border = BORDER; c.fill = TOT_FILL; c.font = { bold: true, size: 11 }; c.alignment = { vertical: "middle", horizontal: "center" }; });
+    tr.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
+    tr.getCell(3).font = { bold: true, size: 11, color: { argb: "FF4287F5" } };
+    tr.getCell(5).font = { bold: true, size: 11, color: { argb: "FFF0932B" } };
+    merged(`분할 진행 (완료에 포함): 날짜1 ${fmt(s1.partial)}건, 날짜2 ${fmt(s2.partial)}건.`);
+    const g1 = rptGoneOf(d1, selected), g2 = rptGoneOf(d2, selected);
+    merged(`다음 날 사라진 LOT (미확인 LOT만): 날짜1 ${g1.length}건 (목록에서 사라짐 ${g1.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g1.filter(x => x.reason === "수량 0").length}건) · 날짜2 ${g2.length}건 (사라짐 ${g2.filter(x => x.reason === "사라짐").length}건 · 수량 0 ${g2.filter(x => x.reason === "수량 0").length}건). '사라짐'은 다음 날 재고 목록에 없다는 뜻이며, 전산 삭제 여부는 따로 확인해야 합니다. 사라진 LOT 목록은 '사라진LOT_날짜1/날짜2' 시트에 있습니다.`);
+    merged("미확인 LOT 상태별 비교", { bold: true, fill: SEC_FILL });
+    headRow(["LOT상태", "날짜 1", "날짜 2", "증감"]);
+    const stKeys = [...new Set([...Object.keys(sc1), ...Object.keys(sc2)])].sort((a, b) => ((sc1[b] || 0) + (sc2[b] || 0)) - ((sc1[a] || 0) + (sc2[a] || 0)));
+    stKeys.slice(0, 8).forEach(k => {
+        const a = sc1[k] || 0, b = sc2[k] || 0;
+        const row = ws.addRow([k, `${fmt(a)}건`, `${fmt(b)}건`, `${b - a >= 0 ? "+" : ""}${fmt(b - a)}건`]);
+        row.eachCell(c => { c.border = BORDER; c.font = { size: 11 }; c.alignment = { vertical: "middle", horizontal: "center" }; });
+        row.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
+    });
+    if (stKeys.length > 8) {
+        const r1 = stKeys.slice(8).reduce((s, k) => s + (sc1[k] || 0), 0);
+        const r2 = stKeys.slice(8).reduce((s, k) => s + (sc2[k] || 0), 0);
+        const row = ws.addRow([`기타 ${stKeys.length - 8}개 상태`, `${fmt(r1)}건`, `${fmt(r2)}건`, `${r2 - r1 >= 0 ? "+" : ""}${fmt(r2 - r1)}건`]);
+        row.eachCell(c => { c.border = BORDER; c.font = { size: 11 }; c.alignment = { vertical: "middle", horizontal: "center" }; });
+        row.getCell(1).alignment = { vertical: "middle", horizontal: "left" };
+    }
+    merged("미확인 부서별 한 줄 요약 (상태별 전수)", { bold: true, fill: SEC_FILL });
+    headRow(["부서", "날짜 1 미확인", "날짜 2 미확인"]);
+    const sumRich = (n, counts) => {
+        if (n <= 0) return "-";
+        const parts = [{ text: fmt(n) + "건", font: { bold: true, size: 11 } }];
+        rptTop3Ranked(counts).forEach(x => parts.push({ text: "\n" + x, font: { size: 11 } }));
+        return { richText: parts };
+    };
+    sel.forEach(k => {
+        const a = d1.depts[k] || { unchecked: 0 }, b = d2.depts[k] || { unchecked: 0 };
+        const ca = (d1.statusByDept || {})[k] || {}, cb = (d2.statusByDept || {})[k] || {};
+        const row = ws.addRow([k, sumRich(a.unchecked, ca), sumRich(b.unchecked, cb)]);
+        const lines = Math.max(1 + rptTop3Ranked(ca).length, 1 + rptTop3Ranked(cb).length);
+        row.height = a.unchecked <= 0 && b.unchecked <= 0 ? 18 : lines * 15 + 6;
+        row.eachCell(c => { c.border = BORDER; c.font = { size: 11 }; c.alignment = { vertical: "top", wrapText: true }; });
+    });
+    merged("※ 과거 재고 스냅샷은 수정하지 않고 조회만으로 비교했습니다. 분할 진행(1F·청우 누적 미달)은 조사 완료에 포함했습니다. 완료는 그날 한 번이라도 인식한 LOT입니다.");
+    const setupSheet = sh => {
+        sh.pageSetup = { paperSize: 9, orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+        sh.pageMargins = { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 };
+    };
+    setupSheet(ws);
+    const goneHeader = ["LOT NO", "부서", "품번", "품명", "기준수량", "구분", "기준상태", "바뀐 뒤 상태"];
+    const goneWidths = [16, 24, 14, 30, 10, 10, 18, 18];
+    [[d1, "사라진LOT_날짜1"], [d2, "사라진LOT_날짜2"]].forEach(([st, name]) => {
+        const gs = wb.addWorksheet(name);
+        goneWidths.forEach((w, i) => { gs.getColumn(i + 1).width = w; });
+        const hr = gs.addRow(goneHeader);
+        hr.eachCell(c => { c.border = BORDER; c.fill = HDR_FILL; c.font = { bold: true, size: 11, color: { argb: "FFFFFFFF" } }; c.alignment = { horizontal: "center", vertical: "middle" }; });
+        rptGoneOf(st, selected).forEach(g => {
+            const row = gs.addRow([g.lot_no, g.dept, g.item_no, g.item_name, g.qty, g.reason, g.status, g.nextStatus]);
+            row.eachCell(c => { c.border = BORDER; c.font = { size: 11 }; });
+        });
+        setupSheet(gs);
+    });
+    const buf = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `비교보고서_${d1.date}_${d2.date}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+async function downloadReportExcel(d1, d2, selected) {
+    if (typeof ExcelJS !== "undefined") {
+        try { await downloadReportExcelFormatted(d1, d2, selected); return; }
+        catch (e) { console.error("서식 있는 엑셀 생성 실패(기본 엑셀로 계속)", e); }
+    }
+    downloadReportExcelPlain(d1, d2, selected);
+}
+
+function downloadReportExcelPlain(d1, d2, selected) {
     const sc1 = rptStatusCounts(d1, selected), sc2 = rptStatusCounts(d2, selected);
     const sel = [...selected].sort((a, b) => deptGroupOrder(a) - deptGroupOrder(b) || a.localeCompare(b, "ko"));
     const s1 = rptSum(d1, selected), s2 = rptSum(d2, selected);
