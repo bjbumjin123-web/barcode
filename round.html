@@ -80,7 +80,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
   @page{size:A4;margin:0;}
   body{background:#fff !important;}
   body > :not(#reportPrint){display:none !important;}
-  #reportPrint{display:block !important;position:static;width:100%;padding:10mm;box-sizing:border-box;background:#fff;color:#000;font-size:11px;line-height:1.5;}
+  #reportPrint{display:block !important;position:static;width:100%;padding:8mm;box-sizing:border-box;background:#fff;color:#000;font-size:10px;line-height:1.5;box-decoration-break:clone;-webkit-box-decoration-break:clone;}
   #reportPrint .rpt-bar-row,#reportPrint .rpt-table tr{break-inside:avoid;page-break-inside:avoid;}
   #reportPrint .rpt-sec{break-after:avoid;page-break-after:avoid;}
   #reportPrint .rpt-block{break-inside:avoid;page-break-inside:avoid;}
@@ -88,16 +88,23 @@ input.lk{width:20px;height:20px;cursor:pointer;}
   #reportPrint .rpt-concl{background:#eef5fb !important;border:1px solid #999 !important;color:#000;}
   #reportPrint .rpt-concl-title{color:#000;}
   #reportPrint .rpt-note-block{border:1px solid #999;border-radius:6px;padding:8px 10px;}
-  #reportPrint .rpt-note-input{border:0;background:#fff !important;color:#000;width:100%;min-height:0;resize:none;overflow:visible;font-size:11px;line-height:1.6;}
-  #reportPrint .rpt-note-gap{height:18px;}
+  #reportPrint .rpt-note-input{border:0;background:#fff !important;color:#000;width:100%;min-height:0;resize:none;overflow:visible;font-size:10px;line-height:1.6;}
+  #reportPrint .rpt-note-gap{height:10px;}
 
   #reportPrint .rpt-title{font-size:15px;color:#000;}
   #reportPrint .rpt-meta,#reportPrint .rpt-legend{color:#444;}
-  #reportPrint .rpt-table{width:100%;border-collapse:collapse;font-size:11px;background:#fff;}
-  #reportPrint .rpt-table th,#reportPrint .rpt-table td{border:1px solid #999;padding:5px 6px;color:#000;background:#fff;}
-  #reportPrint .rpt-ranks{line-height:1.9;}
+  #reportPrint .rpt-table{width:100%;border-collapse:collapse;font-size:10px;background:#fff;}
+  #reportPrint .rpt-table th,#reportPrint .rpt-table td{border:1px solid #999;padding:3px 4px;color:#000;background:#fff;}
+  #reportPrint .rpt-ranks{line-height:1.7;}
   #reportPrint .rpt-total td{background:#eee !important;}
   #reportPrint .rpt-bar-bg{background:#e5e5e5 !important;}
+  #reportPrint .rpt-title{font-size:14px;}
+  #reportPrint .rpt-sec{margin:8px 0 4px;}
+  #reportPrint .rpt-lead{margin-bottom:4px;}
+  #reportPrint .rpt-legend{margin-bottom:2px;}
+  #reportPrint .rpt-bar-row{margin:2px 0;gap:4px;}
+  #reportPrint .rpt-concl{padding:6px 8px;}
+  #reportPrint .rpt-note-block{padding:6px 8px;}
   #reportPrint .rpt-bar,#reportPrint .rpt-bar2,#reportPrint .rpt-dot{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
   #reportPrint .rpt-note,#reportPrint .rpt-foot{color:#444;}
 }
@@ -164,7 +171,7 @@ window.__bootTimer = setTimeout(function () {
 }, 20000);
 </script>
 <script type="module">
-import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, lotStatusTokens, openHeaderFilter, closeHeaderFilter, openRangeFilter, passRange, rangeText, loadDeptOverrides, deptOverrideCount, deptSelectHtml, bindDeptSelects, deptOf, deptOverrideUnavailable, deptOverrideLocalOnly, deptSummaryText, deptGroupKey, deptGroupOrder } from "./common.js?v=24";
+import { sb, fetchAll, renderNavbar, esc, DEPARTMENTS, roundDateKST, relDayText, loadScanDates, fillDateSelect, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, isWaitingItem, addDays, loadStockExact, loadLatestStock, buildQtyChangeMap, qtyChangeText, lotStatusTokens, openHeaderFilter, closeHeaderFilter, openRangeFilter, passRange, rangeText, loadDeptOverrides, deptOverrideCount, deptSelectHtml, bindDeptSelects, deptOf, deptOverrideUnavailable, deptOverrideLocalOnly, deptSummaryText, WAIT_DEPT, deptGroupKey, deptGroupOrder } from "./common.js?v=24";
 renderNavbar("round");
 
 const LOG_COL = "scan_log";
@@ -739,7 +746,7 @@ const pickPrevMonthDate = (list, date1) => {
     if (inMonth.length) return inMonth[0].date;
     return pickRecordDate(list, target);
 };
-const rptDeptKey = m => deptGroupKey(m);
+const rptDeptKey = m => { const g = deptGroupKey(m); if (g !== WAIT_DEPT) return g; const wh = (m.warehouse || "").toString().trim(); return wh ? WAIT_DEPT + " (" + wh + ")" : WAIT_DEPT; };
 const rptPct = (done, total) => total > 0 ? Math.round(done / total * 1000) / 10 : 0;
 let rptStats = null; // { d1, d2 } 각 날짜의 loadRoundStats 결과
 let rptSelected = new Set();
