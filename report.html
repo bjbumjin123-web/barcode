@@ -65,6 +65,7 @@ input.lk{width:20px;height:20px;cursor:pointer;}
 .rpt-table th,.rpt-table td{white-space:normal;}
 .rpt-total td{font-weight:bold;background:#222;}
 .rpt-note{font-size:12px;color:#888;line-height:1.6;margin-top:6px;}
+.rpt-ranks{line-height:1.8;}
 .rpt-empty{font-size:12px;color:#888;padding:8px 0;}
 .rpt-foot{font-size:11px;color:#888;margin-top:12px;line-height:1.6;}
 .rpt-concl{background:#16222c;border:1px solid #2f5b7a;border-radius:8px;padding:10px 12px;margin:8px 0;}
@@ -93,7 +94,8 @@ input.lk{width:20px;height:20px;cursor:pointer;}
   #reportPrint .rpt-title{font-size:15px;color:#000;}
   #reportPrint .rpt-meta,#reportPrint .rpt-legend{color:#444;}
   #reportPrint .rpt-table{width:100%;border-collapse:collapse;font-size:11px;background:#fff;}
-  #reportPrint .rpt-table th,#reportPrint .rpt-table td{border:1px solid #999;padding:3px 5px;color:#000;background:#fff;}
+  #reportPrint .rpt-table th,#reportPrint .rpt-table td{border:1px solid #999;padding:5px 6px;color:#000;background:#fff;}
+  #reportPrint .rpt-ranks{line-height:1.9;}
   #reportPrint .rpt-total td{background:#eee !important;}
   #reportPrint .rpt-bar-bg{background:#e5e5e5 !important;}
   #reportPrint .rpt-bar,#reportPrint .rpt-bar2,#reportPrint .rpt-dot{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
@@ -243,7 +245,7 @@ const rptStatusCounts = (st, selected) => {
 // 미확인 부서별 한 줄 요약: 상태 건수 전부를 순위 순으로 "N위 상태 M건"으로 나열한다.
 const rptTop3 = counts => Object.keys(counts || {}).sort((a, b) => (counts[b] || 0) - (counts[a] || 0)).map(k => `${k} ${counts[k]}건`);
 const rptTop3Ranked = counts => rptTop3(counts).map((x, i) => `${i + 1}위 ${x}`);
-const rptTop3Cell = (n, counts) => n > 0 ? `${fmt(n)}건<br>${rptTop3Ranked(counts).join("<br>") || "-"}` : "-";
+const rptTop3Cell = (n, counts) => n > 0 ? `<div class="rpt-ranks">${fmt(n)}건<br>${rptTop3Ranked(counts).join("<br>") || "-"}</div>` : "-";
 
 // 결론: 데이터에서 자동 생성한다. 숫자는 화면·복사·엑셀과 같은 계산(rptSum/rptPct/rptStatusCounts)을 쓴다.
 function rptConclusionLines(d1, d2, selected) {
