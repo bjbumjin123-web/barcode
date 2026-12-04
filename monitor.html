@@ -48,19 +48,22 @@ main{flex:1;display:grid;grid-template-columns:400px minmax(0,1fr);gap:24px;padd
 .srow{height:120px;display:flex;flex-direction:column;justify-content:center;border-bottom:1px solid #232b34;}
 .srow b{font-size:44px;} .srow span{font-size:30px;color:#8a97a5;}
 .empty{color:#8a97a5;font-size:32px;padding:24px 0;}
+#cheer{position:fixed;inset:0;z-index:50;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.85);font-size:110px;font-weight:800;color:#00e676;text-align:center;padding:40px;}
+#cheerBadge{color:#00e676;font-weight:bold;}
 </style>
 </head>
 <body>
 <div id="stage">
 <header>
   <h1>📋 재고실사 현황</h1>
-  <div class="meta"><div id="roundInfo">불러오는 중...</div><div id="stockInfo"></div><div id="liveInfo"></div></div>
+  <div class="meta"><div id="roundInfo">불러오는 중...</div><div id="stockInfo"></div><div id="liveInfo"></div><div id="cheerBadge"></div></div>
 </header>
 <main>
   <div class="rank" id="rank"></div>
   <div class="detail" id="detail"><div class="empty">불러오는 중...</div></div>
 </main>
 </div>
+<div id="cheer">🎉 오늘 조사 100건 달성!</div>
 
 <script type="module">
 import { sb, fetchAll, esc, roundDateKST, relDayText, loadStockForRound, stockInfoText, kstNow, isExcludedItem, SPLIT_PENDING, effDept, WAIT_DEPT } from "./common.js?v=24";
@@ -79,7 +82,7 @@ const SPLIT_DEPTS = ["1F(가공생산)", "청우"];
 const fmt = v => (v === null || v === undefined || !isFinite(Number(v))) ? "-" : (Math.round(Number(v) * 1000) / 1000).toLocaleString("ko-KR");
 const splitName = n => { const m = /^(.+?)\((.+)\)$/.exec(n); return m ? [m[1], m[2]] : [n, ""]; };
 
-let date = roundDateKST(), stockInfo = null, masterRows = [], logs = [], stats = [], curName = "", linkMap = {};
+let date = roundDateKST(), stockInfo = null, masterRows = [], logs = [], stats = [], curName = "", linkMap = {}, totalDone = 0, cheerShownDate = "";
 
 // ===== 화면 크기에 맞춰 도화지 확대/축소 =====
 const stage = document.getElementById("stage");
@@ -133,6 +136,7 @@ function compute(){
     stats = Object.values(by).filter(s => s.target > 0);
     stats.forEach(s => { s.pct = Math.round(s.done / s.target * 1000) / 10; });
     stats.sort((a, b) => b.pct - a.pct || b.target - a.target);      // 왼쪽 순위표는 진행률 순
+    totalDone = stats.reduce((s, x) => s + x.done, 0);
 }
 
 // 안 한 LOT 을 품번이 같은 것끼리 묶어서 남은 LOT 개수 많은 순(같으면 이름순)으로 정렬
@@ -187,6 +191,14 @@ function renderHeader(){
     si.textContent = txt + (stale ? ` · ${STOCK_STALE_HOURS}시간 넘게 갱신 안 됨` : "");
 }
 function renderAll(){ curName = pickCurrent(); renderHeader(); renderRank(); renderDetail(); }
+function updateCheer(){
+    const badge = document.getElementById("cheerBadge"), ov = document.getElementById("cheer");
+    if (totalDone >= 100){
+        badge.textContent = "🎉 100건 달성";
+        if (cheerShownDate !== date){ cheerShownDate = date; ov.style.display = "flex"; setTimeout(() => { ov.style.display = "none"; }, 30000); }
+    } else { badge.textContent = ""; }
+}
+document.getElementById("cheer").onclick = () => { document.getElementById("cheer").style.display = "none"; };
 
 // 1초마다 시계 확인 -> 부서가 바뀔 때만 다시 그림
 setInterval(() => { const n = pickCurrent(); if (n !== curName){ curName = n; renderRank(); renderDetail(); } }, 1000);
@@ -198,7 +210,7 @@ async function refresh(withStock){
     if (busy) return; busy = true;
     try {
         if (withStock || !stockInfo || date !== roundDateKST()) await loadStock();
-        await loadLogs(); compute(); renderAll(); lastOk = kstNow().slice(11, 19); showLive();
+        await loadLogs(); compute(); renderAll(); updateCheer(); lastOk = kstNow().slice(11, 19); showLive();
     } catch(e){ console.error(e); document.getElementById("liveInfo").innerHTML = '<span class="bad">❌ 조회 실패 - 자동 재시도</span>'; }
     finally { busy = false; }
 }
